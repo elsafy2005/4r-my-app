@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Flame,
@@ -12,6 +12,7 @@ import {
   Sparkles,
   Star,
   Sun,
+  Wrench,
   X
 } from 'lucide-react';
 import { formatEgp } from '../config/storeConfig';
@@ -26,7 +27,6 @@ import {
   StoreCategory,
   StoreUiSlots
 } from '../types/store';
-import { useSecretAdminTrigger } from '../hooks/useSecretAdminTrigger';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { categoryIconForKey, StoreCatalogImage } from '../components/StoreUiComponents';
@@ -62,30 +62,33 @@ export const HomeStoreScreen: React.FC = () => {
   } = useStore();
 
   const [detailProduct, setDetailProduct] = useState<ProductItem | null>(null);
-  const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
   const [warrantyModalProduct, setWarrantyModalProduct] = useState<ProductItem | null>(null);
-  const secretTriggerProps = useSecretAdminTrigger(isAdminUser, openDeveloperStudio);
+  const tapCountRef = useRef(0);
+  const lastTapRef = useRef(0);
+
+  const handleTitleSecretTap = () => {
+    if (!isAdminUser) return;
+    const now = Date.now();
+    if (now - lastTapRef.current > 1500) {
+      tapCountRef.current = 0;
+    }
+    lastTapRef.current = now;
+    tapCountRef.current += 1;
+    if (tapCountRef.current >= 5) {
+      tapCountRef.current = 0;
+      openDeveloperStudio();
+    }
+  };
 
   const filterEntries = useMemo(() => allStoreFilterEntries(storeSettings), [storeSettings]);
   const topAnnouncement = activeAnnouncements[0] ?? null;
 
-  const storeLogoSlot = uiSlots[StoreUiSlots.STORE_LOGO];
-  const heroSlot = uiSlots[StoreUiSlots.HERO_BANNER];
-  const accessoriesSlot = uiSlots[StoreUiSlots.ACCESSORIES_BANNER];
-  const gamingSlot = uiSlots[StoreUiSlots.GAMING_BANNER];
-  const flashTextSlot = uiSlots[StoreUiSlots.FLASH_SECTION_TEXT];
-  const gamesTextSlot = uiSlots[StoreUiSlots.GAMES_SECTION_TEXT];
-  const accessoriesTextSlot = uiSlots[StoreUiSlots.ACCESSORIES_SECTION_TEXT];
-  const warrantyTextSlot = uiSlots[StoreUiSlots.WARRANTY_SECTION_TEXT];
-
-  const storeLogoSrc = storeLogoSlot?.imageData || STORE_ASSET_IMAGES.appLogo;
-  const heroBannerSrc = heroSlot?.imageData || STORE_ASSET_IMAGES.heroBanner;
-  const accessoriesBannerSrc = accessoriesSlot?.imageData || STORE_ASSET_IMAGES.accessoriesBanner;
-  const gamingBannerSrc = gamingSlot?.imageData || STORE_ASSET_IMAGES.gamingBanner;
-
-  const storeNameText = storeLogoSlot?.titleAr?.trim() || '4R Store';
-  const storeTaglineText =
-    storeLogoSlot?.subtitleAr?.trim() || 'إكسسوارات الموبايل وشحن الألعاب الفوري';
+  const storeLogoSrc = uiSlots[StoreUiSlots.STORE_LOGO]?.imageData || STORE_ASSET_IMAGES.appLogo;
+  const heroBannerSrc = uiSlots[StoreUiSlots.HERO_BANNER]?.imageData || STORE_ASSET_IMAGES.heroBanner;
+  const accessoriesBannerSrc =
+    uiSlots[StoreUiSlots.ACCESSORIES_BANNER]?.imageData || STORE_ASSET_IMAGES.accessoriesBanner;
+  const gamingBannerSrc =
+    uiSlots[StoreUiSlots.GAMING_BANNER]?.imageData || STORE_ASSET_IMAGES.gamingBanner;
 
   const handleFlashOfferClick = (offer: FlashOfferDeal) => {
     if (!offer.isFromFlashCatalog) {
@@ -103,20 +106,32 @@ export const HomeStoreScreen: React.FC = () => {
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div
-          {...secretTriggerProps}
-          className={`flex items-center gap-3 ${
-            isAdminUser ? 'cursor-pointer select-none [-webkit-touch-callout:none]' : ''
-          }`}
+          onClick={handleTitleSecretTap}
+          className={`flex items-center gap-3 ${isAdminUser ? 'cursor-pointer select-none' : ''}`}
         >
           <img
             src={storeLogoSrc}
-            alt={storeNameText}
-            draggable={false}
+            alt="4R"
             className="w-11 h-11 rounded-2xl object-cover border border-cyan-400/30 shadow-md"
           />
           <div>
-            <h1 className="text-xl font-black tracking-tight">{storeNameText}</h1>
-            <p className="text-xs text-[var(--text-muted)]">{storeTaglineText}</p>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-black tracking-tight">4R Store</h1>
+              {isAdminUser && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openDeveloperStudio();
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-400/30 text-indigo-400 text-[10px] font-bold hover:bg-indigo-500/25 cursor-pointer"
+                >
+                  <Wrench className="w-3 h-3" />
+                  المطور
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-[var(--text-muted)]">إكسسوارات الموبايل وشحن الألعاب الفوري</p>
           </div>
         </div>
 
@@ -192,10 +207,7 @@ export const HomeStoreScreen: React.FC = () => {
           type="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder={
-            accessoriesTextSlot?.subtitleAr?.trim() ||
-            'ابحث عن شاحن سريع، سماعة، مبرد، أو جراب...'
-          }
+          placeholder="ابحث عن شاحن سريع، سماعة، مبرد، أو جراب..."
           className="w-full rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-10 py-3 text-sm focus:outline-none focus:border-[var(--primary)] transition"
         />
         {searchQuery && (
@@ -219,15 +231,14 @@ export const HomeStoreScreen: React.FC = () => {
           />
           <div className="absolute inset-0 bg-gradient-to-l from-[#0A101F]/95 via-[#0A101F]/70 to-transparent p-5 flex flex-col justify-between">
             <span className="self-start px-3 py-1 rounded-xl bg-cyan-400/20 border border-cyan-400/40 text-cyan-300 text-[11px] font-extrabold">
-              {heroSlot?.badgeAr?.trim() || 'تشكيلة 4R الأصلية'}
+              تشكيلة 4R الأصلية
             </span>
             <div className="space-y-1.5 max-w-md">
               <h2 className="text-xl sm:text-2xl font-black text-white leading-tight">
-                {heroSlot?.titleAr?.trim() || 'أقوى إكسسوارات الموبايل وشحن الألعاب في مصر'}
+                أقوى إكسسوارات الموبايل وشحن الألعاب في مصر
               </h2>
               <p className="text-xs text-slate-300">
-                {heroSlot?.subtitleAr?.trim() ||
-                  'شحن فوري للألعاب • توصيل سريع • كود خصم 4R10'}
+                شحن فوري للألعاب • توصيل سريع • كود خصم <strong className="text-amber-400">4R10</strong>
               </p>
             </div>
           </div>
@@ -241,16 +252,12 @@ export const HomeStoreScreen: React.FC = () => {
           >
             <img
               src={accessoriesBannerSrc}
-              alt={accessoriesSlot?.titleAr?.trim() || 'إكسسوارات الموبايل'}
+              alt="إكسسوارات الموبايل"
               className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3 flex flex-col justify-end">
-              <span className="text-xs font-extrabold text-white">
-                {accessoriesSlot?.titleAr?.trim() || 'إكسسوارات الموبايل'}
-              </span>
-              <span className="text-[10px] text-cyan-300">
-                {accessoriesSlot?.subtitleAr?.trim() || 'شواحن • سماعات • حماية'}
-              </span>
+              <span className="text-xs font-extrabold text-white">إكسسوارات الموبايل</span>
+              <span className="text-[10px] text-cyan-300">شواحن • سماعات • حماية</span>
             </div>
           </button>
 
@@ -261,16 +268,12 @@ export const HomeStoreScreen: React.FC = () => {
           >
             <img
               src={gamingBannerSrc}
-              alt={gamingSlot?.titleAr?.trim() || 'شحن الألعاب'}
+              alt="شحن الألعاب"
               className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3 flex flex-col justify-end">
-              <span className="text-xs font-extrabold text-white">
-                {gamingSlot?.titleAr?.trim() || 'شحن الألعاب الفوري'}
-              </span>
-              <span className="text-[10px] text-amber-300">
-                {gamingSlot?.subtitleAr?.trim() || 'ببجي • فري فاير • فالورانت'}
-              </span>
+              <span className="text-xs font-extrabold text-white">شحن الألعاب الفوري</span>
+              <span className="text-[10px] text-amber-300">ببجي • فري فاير • فالورانت</span>
             </div>
           </button>
         </div>
@@ -311,22 +314,15 @@ export const HomeStoreScreen: React.FC = () => {
           <div className="flex items-start gap-3">
             <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
             <div>
-              <h3 className="text-sm font-extrabold text-emerald-400">
-                {warrantyTextSlot?.titleAr?.trim() || 'قسم الاستبدال والضمان — سنة كاملة'}
-              </h3>
+              <h3 className="text-sm font-extrabold text-emerald-400">قسم الاستبدال والضمان — سنة كاملة</h3>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                {warrantyTextSlot?.subtitleAr?.trim() ||
-                  'منتجات هذا القسم مشمولة بضمان استبدال لمدة 12 شهراً بشرط عدم القطع أو الكسر وتوفر العلبة الأصلية.'}
+                منتجات هذا القسم مشمولة بضمان استبدال لمدة 12 شهراً بشرط عدم القطع أو الكسر وتوفر العلبة الأصلية.
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => {
-              const firstWarranty = filteredAccessories.find((p) => productHasOneYearWarranty(p)) ?? null;
-              setWarrantyModalProduct(firstWarranty);
-              setWarrantyModalOpen(true);
-            }}
+            onClick={() => setWarrantyModalProduct(filteredAccessories[0] ?? accessories[0] ?? null)}
             className="shrink-0 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 transition cursor-pointer"
           >
             تقديم طلب استبدال
@@ -340,13 +336,9 @@ export const HomeStoreScreen: React.FC = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Flame className="w-5 h-5 text-amber-400" />
-              <h2 className="text-base sm:text-lg font-extrabold">
-                {flashTextSlot?.titleAr?.trim() || 'أقوى العروض والخصومات'}
-              </h2>
+              <h2 className="text-base sm:text-lg font-extrabold">أقوى العروض والخصومات</h2>
             </div>
-            <span className="text-xs text-[var(--text-muted)]">
-              {flashTextSlot?.subtitleAr?.trim() || 'لفترة محدودة'}
-            </span>
+            <span className="text-xs text-[var(--text-muted)]">لفترة محدودة</span>
           </div>
 
           <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
@@ -410,9 +402,7 @@ export const HomeStoreScreen: React.FC = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Gamepad2 className="w-5 h-5 text-[var(--primary)]" />
-              <h2 className="text-base sm:text-lg font-extrabold">
-                {gamesTextSlot?.titleAr?.trim() || 'اشحن لعبتك في ثوانٍ'}
-              </h2>
+              <h2 className="text-base sm:text-lg font-extrabold">اشحن لعبتك في ثوانٍ</h2>
             </div>
             <button
               type="button"
@@ -455,9 +445,7 @@ export const HomeStoreScreen: React.FC = () => {
       {/* Accessories Grid */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base sm:text-lg font-extrabold">
-            {accessoriesTextSlot?.titleAr?.trim() || 'إكسسوارات الموبايل المختارة'}
-          </h2>
+          <h2 className="text-base sm:text-lg font-extrabold">إكسسوارات الموبايل المختارة</h2>
           <span className="text-xs text-[var(--text-muted)]">{filteredAccessories.length} منتج</span>
         </div>
 
@@ -580,21 +568,15 @@ export const HomeStoreScreen: React.FC = () => {
         onAddToCart={async (qty) => {
           if (detailProduct) await addAccessoryToCart(detailProduct, qty);
         }}
-        onRequestWarranty={() => {
-          setWarrantyModalProduct(detailProduct);
-          setWarrantyModalOpen(true);
-        }}
+        onRequestWarranty={() => setWarrantyModalProduct(detailProduct)}
       />
 
       <CreateWarrantyReplacementModal
-        open={warrantyModalOpen}
+        open={Boolean(warrantyModalProduct)}
         preselectedProduct={warrantyModalProduct}
         accessories={accessories}
         orders={orders}
-        onClose={() => {
-          setWarrantyModalOpen(false);
-          setWarrantyModalProduct(null);
-        }}
+        onClose={() => setWarrantyModalProduct(null)}
         onSubmit={submitWarrantyRequest}
       />
     </div>

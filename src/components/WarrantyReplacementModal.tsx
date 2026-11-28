@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertCircle, ShieldCheck, X } from 'lucide-react';
 import { ProductItem, productHasOneYearWarranty, StoreOrder } from '../types/store';
 
@@ -41,7 +41,9 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>(physicalOrders[0]?.id ?? 'manual');
   const [manualOrderNumber, setManualOrderNumber] = useState('');
-  const [selectedProductId, setSelectedProductId] = useState<string>('');
+  const [selectedProductId, setSelectedProductId] = useState<string>(
+    preselectedProduct?.id || warrantyProducts[0]?.id || accessories[0]?.id || ''
+  );
   const [customerPhone, setCustomerPhone] = useState('');
   const [issueDescription, setIssueDescription] = useState('');
   const [noCutConfirmed, setNoCutConfirmed] = useState(false);
@@ -50,25 +52,13 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    setErrorMsg(null);
-    const validPreselected =
-      preselectedProduct && productHasOneYearWarranty(preselectedProduct)
-        ? preselectedProduct.id
-        : '';
-    setSelectedProductId(validPreselected || warrantyProducts[0]?.id || '');
-    setSelectedOrderId((prev) =>
-      prev !== 'manual' && physicalOrders.some((o) => o.id === prev)
-        ? prev
-        : physicalOrders[0]?.id ?? 'manual'
-    );
-  }, [open, preselectedProduct, warrantyProducts, physicalOrders]);
-
   if (!open) return null;
 
   const chosenOrder = physicalOrders.find((o) => o.id === selectedOrderId) || null;
-  const chosenProduct = warrantyProducts.find((p) => p.id === selectedProductId) || null;
+  const chosenProduct =
+    warrantyProducts.find((p) => p.id === selectedProductId) ||
+    accessories.find((p) => p.id === selectedProductId) ||
+    preselectedProduct;
 
   const isExpired = Boolean(
     chosenOrder?.createdAt &&
@@ -77,10 +67,6 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
 
   const handleConfirm = async () => {
     setErrorMsg(null);
-    if (!chosenProduct) {
-      setErrorMsg('لا توجد منتجات مشمولة بالضمان للاختيار منها حالياً');
-      return;
-    }
     if (!noCutConfirmed || !noBreakConfirmed || !hasOriginalBoxConfirmed) {
       setErrorMsg('يجب الموافقة على شروط الضمان الثلاثة (بدون قطع، بدون كسر، مع وجود العلبة).');
       return;
@@ -92,6 +78,10 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
     const orderNum = chosenOrder?.orderNumber || manualOrderNumber.trim();
     if (orderNum.length < 3) {
       setErrorMsg('أدخل رقم الطلب المرتبط بالمنتج');
+      return;
+    }
+    if (!chosenProduct) {
+      setErrorMsg('اختر المنتج المشمول بالضمان');
       return;
     }
 
@@ -129,7 +119,7 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
             </div>
             <div>
               <h3 className="text-lg font-extrabold">طلب استبدال ضمان سنة</h3>
-              <p className="text-xs text-[var(--text-muted)]">الضمان خاص بمنتجات قسم الضمان لمدة 12 شهراً</p>
+              <p className="text-xs text-[var(--text-muted)]">الضمان يغطي عيوب الصناعة لمدة 12 شهراً</p>
             </div>
           </div>
           <button
@@ -141,28 +131,20 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Select Product (strictly warranty-section products only) */}
+        {/* Select Product */}
         <div className="space-y-1.5">
-          <label className="text-xs font-bold text-[var(--text-muted)]">
-            المنتج من قسم الضمان فقط:
-          </label>
-          {warrantyProducts.length === 0 ? (
-            <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-3 text-xs text-[var(--text-muted)]">
-              لا توجد منتجات مضافة في قسم الضمان حالياً.
-            </div>
-          ) : (
-            <select
-              value={selectedProductId}
-              onChange={(e) => setSelectedProductId(e.target.value)}
-              className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2.5 text-sm"
-            >
-              {warrantyProducts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.titleAr}
-                </option>
-              ))}
-            </select>
-          )}
+          <label className="text-xs font-bold text-[var(--text-muted)]">المنتج المشمول بالضمان:</label>
+          <select
+            value={selectedProductId}
+            onChange={(e) => setSelectedProductId(e.target.value)}
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2.5 text-sm"
+          >
+            {(warrantyProducts.length > 0 ? warrantyProducts : accessories).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.titleAr}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Select Order */}
@@ -253,7 +235,7 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
 
         <button
           type="button"
-          disabled={busy || isExpired || warrantyProducts.length === 0}
+          disabled={busy || isExpired}
           onClick={() => void handleConfirm()}
           className="w-full rounded-2xl bg-emerald-500 text-slate-950 font-extrabold py-3.5 text-sm hover:bg-emerald-400 transition disabled:opacity-50 cursor-pointer"
         >

@@ -11,7 +11,6 @@ import { TicketChatModal } from './components/TicketModals';
 import { MainTab, StoreProvider, useStore } from './context/StoreContext';
 import { STORE_ASSET_IMAGES } from './data/storeCatalog';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { useSecretAdminTrigger } from './hooks/useSecretAdminTrigger';
 import { CartCheckoutScreen } from './screens/CartCheckoutScreen';
 import { DeveloperStudioScreen } from './screens/developer/DeveloperStudioScreen';
 import { GameTopUpScreen } from './screens/GameTopUpScreen';
@@ -44,12 +43,8 @@ const AppShell: React.FC = () => {
     snackbarMessage,
     clearMessage,
     uiSlots,
-    showMessage,
-    isAdminUser,
-    openDeveloperStudio
+    showMessage
   } = useStore();
-
-  const sidebarSecretProps = useSecretAdminTrigger(isAdminUser, openDeveloperStudio);
 
   const navItems: Array<{
     id: MainTab;
@@ -63,10 +58,7 @@ const AppShell: React.FC = () => {
     { id: 'orders', label: 'طلباتي', icon: User }
   ];
 
-  const storeLogoSlot = uiSlots[StoreUiSlots.STORE_LOGO];
-  const storeLogoSrc = storeLogoSlot?.imageData || STORE_ASSET_IMAGES.appLogo;
-  const storeBrandTitle = storeLogoSlot?.titleAr?.trim() || '4R Store';
-  const storeBrandSub = storeLogoSlot?.subtitleAr?.trim() || 'متجر 4R الرسمي';
+  const storeLogoSrc = uiSlots[StoreUiSlots.STORE_LOGO]?.imageData || STORE_ASSET_IMAGES.appLogo;
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-app)] text-[var(--text-main)]">
@@ -75,21 +67,15 @@ const AppShell: React.FC = () => {
       <div className="flex-1 flex flex-col md:flex-row max-w-7xl w-full mx-auto">
         {/* Desktop Navigation Rail */}
         <aside className="hidden md:flex flex-col w-60 shrink-0 border-l border-[var(--border-color)] bg-[var(--bg-surface)]/80 p-4 gap-2 sticky top-0 h-screen">
-          <div
-            {...sidebarSecretProps}
-            className={`flex items-center gap-3 px-2 py-3 mb-2 ${
-              isAdminUser ? 'cursor-pointer select-none [-webkit-touch-callout:none]' : ''
-            }`}
-          >
+          <div className="flex items-center gap-3 px-2 py-3 mb-2">
             <img
               src={storeLogoSrc}
-              alt={storeBrandTitle}
-              draggable={false}
+              alt="4R"
               className="w-10 h-10 rounded-xl object-cover border border-cyan-400/30"
             />
             <div>
-              <p className="text-base font-black">{storeBrandTitle}</p>
-              <p className="text-[11px] text-[var(--text-muted)]">{storeBrandSub}</p>
+              <p className="text-base font-black">4R Store</p>
+              <p className="text-[11px] text-[var(--text-muted)]">متجر 4R الرسمي</p>
             </div>
           </div>
 

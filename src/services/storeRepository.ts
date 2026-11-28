@@ -16,7 +16,7 @@ import {
   where,
   writeBatch
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, isPermissionDeniedError, OperationType } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CartItem,
   CartItemType,
@@ -81,10 +81,7 @@ export const storeRepository = {
           updatedAt: d.updatedAt as Timestamp | undefined
         });
       },
-      (err) => {
-        if (!auth.currentUser && isPermissionDeniedError(err)) return;
-        handleFirestoreError(err, OperationType.GET, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.GET, path)
     );
   },
 
@@ -122,10 +119,7 @@ export const storeRepository = {
         });
         onData(items);
       },
-      (err) => {
-        if (!auth.currentUser && isPermissionDeniedError(err)) return;
-        handleFirestoreError(err, OperationType.LIST, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
   },
 
@@ -150,10 +144,7 @@ export const storeRepository = {
         });
         onData(list);
       },
-      (err) => {
-        if (!auth.currentUser && isPermissionDeniedError(err)) return;
-        handleFirestoreError(err, OperationType.LIST, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
   },
 
@@ -186,10 +177,7 @@ export const storeRepository = {
         });
         onData(list);
       },
-      (err) => {
-        if (!auth.currentUser && isPermissionDeniedError(err)) return;
-        handleFirestoreError(err, OperationType.LIST, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
   },
 
@@ -338,10 +326,7 @@ export const storeRepository = {
   },
 
   // --- Admin Listeners ---
-  observeDeveloperAuth(
-    onData: (record: DeveloperAuthRecord | null) => void,
-    onError?: (err: unknown) => void
-  ): Unsubscribe {
+  observeDeveloperAuth(onData: (record: DeveloperAuthRecord | null) => void): Unsubscribe {
     const path = 'store_settings/developer_auth';
     return onSnapshot(
       doc(db, 'store_settings', 'developer_auth'),
@@ -358,20 +343,11 @@ export const storeRepository = {
           updatedAt: d.updatedAt as Timestamp | undefined
         });
       },
-      (err) => {
-        if (onError) {
-          onError(err);
-          return;
-        }
-        handleFirestoreError(err, OperationType.GET, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.GET, path)
     );
   },
 
-  observeAllOrdersForAdmin(
-    onData: (orders: StoreOrder[]) => void,
-    onError?: (err: unknown) => void
-  ): Unsubscribe {
+  observeAllOrdersForAdmin(onData: (orders: StoreOrder[]) => void): Unsubscribe {
     const path = 'collectionGroup:orders';
     return onSnapshot(
       collectionGroup(db, 'orders'),
@@ -380,20 +356,11 @@ export const storeRepository = {
         list.sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
         onData(list);
       },
-      (err) => {
-        if (onError) {
-          onError(err);
-          return;
-        }
-        handleFirestoreError(err, OperationType.LIST, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
   },
 
-  observeAllTicketsForAdmin(
-    onData: (tickets: SupportTicket[]) => void,
-    onError?: (err: unknown) => void
-  ): Unsubscribe {
+  observeAllTicketsForAdmin(onData: (tickets: SupportTicket[]) => void): Unsubscribe {
     const path = 'collectionGroup:tickets';
     return onSnapshot(
       collectionGroup(db, 'tickets'),
@@ -405,19 +372,12 @@ export const storeRepository = {
         );
         onData(list);
       },
-      (err) => {
-        if (onError) {
-          onError(err);
-          return;
-        }
-        handleFirestoreError(err, OperationType.LIST, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
   },
 
   observeAllWarrantyRequestsForAdmin(
-    onData: (items: WarrantyReplacementRequest[]) => void,
-    onError?: (err: unknown) => void
+    onData: (items: WarrantyReplacementRequest[]) => void
   ): Unsubscribe {
     const path = 'collectionGroup:warranty_requests';
     return onSnapshot(
@@ -430,13 +390,7 @@ export const storeRepository = {
         );
         onData(list);
       },
-      (err) => {
-        if (onError) {
-          onError(err);
-          return;
-        }
-        handleFirestoreError(err, OperationType.LIST, path);
-      }
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
   },
 

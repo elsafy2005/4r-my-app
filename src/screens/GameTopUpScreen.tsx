@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { formatEgp } from '../config/storeConfig';
 import { useStore } from '../context/StoreContext';
-import { StoreCategory, StoreUiSlots } from '../types/store';
+import { StoreCategory } from '../types/store';
 import { StoreCatalogImage } from '../components/StoreUiComponents';
 
 export const GameTopUpScreen: React.FC = () => {
@@ -22,8 +22,7 @@ export const GameTopUpScreen: React.FC = () => {
     isSignedIn,
     cartTotalUnits,
     setActiveTab,
-    addTopUpToCart,
-    uiSlots
+    addTopUpToCart
   } = useStore();
 
   const selectedGame = useMemo(
@@ -91,13 +90,8 @@ export const GameTopUpScreen: React.FC = () => {
             <Gamepad2 className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-xl font-black">
-              {uiSlots[StoreUiSlots.GAMES_SECTION_TEXT]?.badgeAr?.trim() || 'مركز شحن الألعاب'}
-            </h1>
-            <p className="text-xs text-[var(--text-muted)]">
-              {uiSlots[StoreUiSlots.GAMES_SECTION_TEXT]?.subtitleAr?.trim() ||
-                'شحن مباشر وفوري بمعرّف اللاعب'}
-            </p>
+            <h1 className="text-xl font-black">مركز شحن الألعاب</h1>
+            <p className="text-xs text-[var(--text-muted)]">شحن مباشر وفوري بمعرّف اللاعب</p>
           </div>
         </div>
         {cartTotalUnits > 0 && (

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   BookmarkPlus,
   CheckCircle2,
@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Trash2,
   User,
+  Wrench,
   X,
   XCircle
 } from 'lucide-react';
@@ -23,7 +24,6 @@ import {
   paymentMethodDisplayLabel,
   StoreOrder
 } from '../types/store';
-import { useSecretAdminTrigger } from '../hooks/useSecretAdminTrigger';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import {
   OrderStatusChip,
@@ -60,11 +60,28 @@ export const OrdersProfileScreen: React.FC = () => {
   } = useStore();
 
   const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [ticketOrder, setTicketOrder] = useState<StoreOrder | null>(null);
   const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
-  const avatarSecretTriggerProps = useSecretAdminTrigger(isAdminUser, openDeveloperStudio);
 
-  if (!isSignedIn) {
+  const avatarTapCountRef = useRef(0);
+  const avatarLastTapRef = useRef(0);
+
+  const handleAvatarSecretTap = () => {
+    if (!isAdminUser) return;
+    const now = Date.now();
+    if (now - avatarLastTapRef.current > 1500) {
+      avatarTapCountRef.current = 0;
+    }
+    avatarLastTapRef.current = now;
+    avatarTapCountRef.current += 1;
+    if (avatarTapCountRef.current >= 5) {
+      avatarTapCountRef.current = 0;
+      openDeveloperStudio();
+    }
+  };
+
+if (!isSignedIn) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4">
         <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-6 sm:p-8 text-center space-y-5 shadow-xl">
@@ -79,11 +96,20 @@ export const OrdersProfileScreen: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => void handleGoogleSignIn()}
-            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 transition cursor-pointer"
+            disabled={signingIn}
+            onClick={async () => {
+              if (signingIn) return;
+              setSigningIn(true);
+              try {
+                await handleGoogleSignIn();
+              } finally {
+                setSigningIn(false);
+              }
+            }}
+            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 disabled:opacity-60 transition cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
-            تسجيل الدخول بحساب Google
+            {signingIn ? 'جاري فتح حساب Google...' : 'تسجيل الدخول بحساب Google'}
           </button>
           <div className="flex justify-center">
             <PWAInstallButton />
@@ -99,16 +125,15 @@ export const OrdersProfileScreen: React.FC = () => {
       <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div
-            {...avatarSecretTriggerProps}
+            onClick={handleAvatarSecretTap}
             className={`w-14 h-14 rounded-2xl overflow-hidden bg-cyan-500/20 text-[var(--primary)] flex items-center justify-center shrink-0 border border-cyan-400/30 ${
-              isAdminUser ? 'cursor-pointer select-none [-webkit-touch-callout:none]' : ''
+              isAdminUser ? 'cursor-pointer select-none' : ''
             }`}
           >
             {currentUser?.photoURL ? (
               <img
                 src={currentUser.photoURL}
                 alt={currentUser.displayName || '4R User'}
-                draggable={false}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -125,6 +150,16 @@ export const OrdersProfileScreen: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <PWAInstallButton compact />
+          {isAdminUser && (
+            <button
+              type="button"
+              onClick={openDeveloperStudio}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/15 border border-indigo-400/40 text-indigo-400 text-xs font-extrabold hover:bg-indigo-500/25 cursor-pointer"
+            >
+              <Wrench className="w-4 h-4" />
+              استوديو المطور
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleSignOut()}

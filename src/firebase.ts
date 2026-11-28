@@ -1,12 +1,9 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
-  getRedirectResult,
   GoogleAuthProvider,
   signInWithPopup,
-  signInWithRedirect,
-  signOut as firebaseSignOut,
-  UserCredential
+  signOut as firebaseSignOut
 } from 'firebase/auth';
 import {
   doc,
@@ -93,98 +90,8 @@ export async function testConnection(): Promise<void> {
 
 void testConnection();
 
-export function isInIframe(): boolean {
-  try {
-    return window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
-
-function getFirebaseAuthCode(error: unknown): string {
-  if (error && typeof error === 'object' && 'code' in error) {
-    return String((error as { code?: unknown }).code ?? '');
-  }
-  const msg = error instanceof Error ? error.message : String(error ?? '');
-  const match = msg.match(/auth\/[a-z0-9-]+/i);
-  return match ? match[0] : '';
-}
-
-export function formatAuthErrorAr(error: unknown): { shouldIgnore: boolean; message: string } {
-  const code = getFirebaseAuthCode(error);
-  console.error('Google Sign-In failed:', code, error);
-
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return { shouldIgnore: true, message: '' };
-  }
-  if (code === 'auth/popup-blocked') {
-    return {
-      shouldIgnore: false,
-      message: isInIframe()
-        ? 'المتصفح منع نافذة تسجيل الدخول داخل المعاينة — اسمح بالنوافذ المنبثقة أو افتح الرابط في نافذة مستقلة'
-        : 'المتصفح منع نافذة تسجيل الدخول (Pop-up) — اسمح بالنوافذ المنبثقة وحاول مرة أخرى'
-    };
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return {
-      shouldIgnore: false,
-      message: `هذا النطاق (${window.location.hostname}) غير مضاف في النطاقات المسموحة بـ Firebase Auth`
-    };
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return {
-      shouldIgnore: false,
-      message: 'تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication'
-    };
-  }
-  if (code === 'auth/network-request-failed') {
-    return {
-      shouldIgnore: false,
-      message: 'تعذر الاتصال بخوادم Google — تحقق من الإنترنت ثم حاول مرة أخرى'
-    };
-  }
-  if (code === 'auth/web-storage-unsupported' || code === 'auth/internal-error') {
-    return {
-      shouldIgnore: false,
-      message: isInIframe()
-        ? 'المتصفح حظر ملفات تعريف الارتباط داخل الإطار — افتح رابط المتجر مباشرة في Safari أو Chrome'
-        : `تعذر إتمام تسجيل الدخول (${code}) — تأكد من تفعيل ملفات تعريف الارتباط وحاول مرة أخرى`
-    };
-  }
-  return {
-    shouldIgnore: false,
-    message: code
-      ? `تعذر تسجيل الدخول بحساب Google (${code})`
-      : 'تعذر تسجيل الدخول بحساب Google، حاول مرة أخرى'
-  };
-}
-
-export async function completeGoogleRedirectSignIn(): Promise<UserCredential | null> {
-  try {
-    return await getRedirectResult(auth);
-  } catch (err) {
-    console.error('Redirect sign-in result error:', err);
-    return null;
-  }
-}
-
 export async function signInWithGoogle(): Promise<void> {
-  try {
-    await signInWithPopup(auth, googleProvider);
-  } catch (error) {
-    const code = getFirebaseAuthCode(error);
-    const canFallbackToRedirect =
-      !isInIframe() &&
-      (code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment' ||
-        code === 'auth/web-storage-unsupported');
-
-    if (canFallbackToRedirect) {
-      await signInWithRedirect(auth, googleProvider);
-      return;
-    }
-    throw error;
-  }
+  await signInWithPopup(auth, googleProvider);
 }
 
 export async function signOutUser(): Promise<void> {

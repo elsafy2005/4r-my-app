@@ -1,13 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import {
-  auth,
-  completeGoogleRedirectSignIn,
-  formatAuthErrorAr,
-  isPermissionDeniedError,
-  signInWithGoogle,
-  signOutUser
-} from '../firebase';
+import { auth, signInWithGoogle, signOutUser } from '../firebase';
 import { PromoRule, StoreConfig } from '../config/storeConfig';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../data/storeCatalog';
 import { storeRepository } from '../services/storeRepository';
@@ -15,7 +8,6 @@ import {
   CartItem,
   CartItemType,
   DEFAULT_LIVE_STORE_SETTINGS,
-  DELETED_PROMO_MARKER,
   DeveloperAuthRecord,
   FlashOfferDeal,
   GameTopUpTitle,
@@ -40,25 +32,6 @@ import {
 import { generateSaltHex, sha256WithSaltHex } from '../utils/cryptoUtils';
 
 export type MainTab = 'store' | 'topup' | 'cart' | 'orders';
-
-export interface AdminAccessoryItem extends ProductItem {
-  isActive: boolean;
-  isBuiltIn: boolean;
-  hasRemoteOverride: boolean;
-}
-
-export interface AdminTopUpPackage extends TopUpPackage {
-  isActive: boolean;
-  isBuiltIn: boolean;
-  hasRemoteOverride: boolean;
-}
-
-export interface AdminGameItem extends Omit<GameTopUpTitle, 'packages'> {
-  isActive: boolean;
-  isBuiltIn: boolean;
-  hasRemoteOverride: boolean;
-  packages: AdminTopUpPackage[];
-}
 
 const GUEST_CART_KEY = '4r_guest_cart_v1';
 const SEEN_ANNOUNCEMENTS_KEY = '4r_seen_announcements_v1';
@@ -101,8 +74,6 @@ interface StoreContextValue {
   accessories: ProductItem[];
   filteredAccessories: ProductItem[];
   games: GameTopUpTitle[];
-  allCatalogAccessories: AdminAccessoryItem[];
-  allCatalogGames: AdminGameItem[];
   flashOffers: FlashOfferDeal[];
   uiSlots: Record<string, RemoteCatalogItem>;
   availablePromoRules: PromoRule[];
@@ -127,7 +98,6 @@ interface StoreContextValue {
 
   developerAuthRecord: DeveloperAuthRecord | null;
   isDeveloperUnlocked: boolean;
-  adminSyncError: string | null;
   adminOrders: StoreOrder[];
   adminTickets: SupportTicket[];
   adminWarrantyRequests: WarrantyReplacementRequest[];
@@ -284,7 +254,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [developerAuthRecord, setDeveloperAuthRecord] = useState<DeveloperAuthRecord | null>(null);
   const [isDeveloperUnlocked, setIsDeveloperUnlocked] = useState(false);
-  const [adminSyncError, setAdminSyncError] = useState<string | null>(null);
   const [adminOrders, setAdminOrders] = useState<StoreOrder[]>([]);
   const [adminTickets, setAdminTickets] = useState<SupportTicket[]>([]);
   const [adminWarrantyRequests, setAdminWarrantyRequests] = useState<WarrantyReplacementRequest[]>([]);
@@ -322,13 +291,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Auth listener & guest cart sync
   useEffect(() => {
-    void completeGoogleRedirectSignIn().then((cred) => {
-      if (cred?.user) {
-        setGuestSignInReason(null);
-        showMessage('أهلاً بك في متجر 4R!');
-      }
-    });
-
     const unsub = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       setAuthReady(true);
@@ -342,7 +304,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setWarrantyRequests([]);
         setDeveloperAuthRecord(null);
         setIsDeveloperUnlocked(false);
-        setAdminSyncError(null);
         setDeveloperStudioOpen(false);
         setAdminOrders([]);
         setAdminTickets([]);
@@ -378,9 +339,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return unsub;
   }, [showMessage]);
 
-  // Public listeners (re-attach when auth changes in case rules require sign-in for list queries)
+  // Public listeners
   useEffect(() => {
-    if (!authReady) return;
     const unsubSettings = storeRepository.observeStoreSettings(setStoreSettings);
     const unsubCatalog = storeRepository.observeRemoteCatalog(setRemoteCatalogItems);
     const unsubPromos = storeRepository.observeStorePromos(setStorePromos);
@@ -391,7 +351,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unsubPromos();
       unsubAnns();
     };
-  }, [authReady, currentUser]);
+  }, []);
 
   // User-scoped listeners
   useEffect(() => {
@@ -416,43 +376,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Admin dev-auth listener
   useEffect(() => {
     if (!authReady || !isAdminUser) return;
-    setAdminSyncError(null);
-    return storeRepository.observeDeveloperAuth(setDeveloperAuthRecord, (err) => {
-      if (isPermissionDeniedError(err)) {
-        setAdminSyncError(
-          `الحساب (${currentUser?.email ?? ''}) غير مضاف بعد في قواعد Firestore (isAdmin) لهذا المشروع.`
-        );
-      }
-    });
-  }, [authReady, isAdminUser, currentUser?.email]);
+    return storeRepository.observeDeveloperAuth(setDeveloperAuthRecord);
+  }, [authReady, isAdminUser]);
 
   // Admin operations listeners (only when unlocked)
   useEffect(() => {
     if (!authReady || !isAdminUser || !isDeveloperUnlocked) return;
-    const handleAdminListenerErr = (err: unknown) => {
-      const raw = err instanceof Error ? err.message : String(err);
-      if (isPermissionDeniedError(err)) {
-        setAdminSyncError(
-          `تنقص صلاحية قراءة الطلبات/التذاكر في firestore.rules للحساب ${currentUser?.email ?? ''}. أضف البريد داخل isAdmin() في قواعد المشروع.`
-        );
-      } else if (raw.toLowerCase().includes('index')) {
-        setAdminSyncError('مطلوب تفعيل فهرس Collection Group في Firestore لقراءة طلبات أو تذاكر العملاء.');
-      } else {
-        setAdminSyncError('تعذر مزامنة بعض بيانات المطور من Firestore — تحقق من الاتصال أو القواعد.');
-      }
-    };
-    const u1 = storeRepository.observeAllOrdersForAdmin(setAdminOrders, handleAdminListenerErr);
-    const u2 = storeRepository.observeAllTicketsForAdmin(setAdminTickets, handleAdminListenerErr);
-    const u3 = storeRepository.observeAllWarrantyRequestsForAdmin(
-      setAdminWarrantyRequests,
-      handleAdminListenerErr
-    );
+    const u1 = storeRepository.observeAllOrdersForAdmin(setAdminOrders);
+    const u2 = storeRepository.observeAllTicketsForAdmin(setAdminTickets);
+    const u3 = storeRepository.observeAllWarrantyRequestsForAdmin(setAdminWarrantyRequests);
     return () => {
       u1();
       u2();
       u3();
     };
-  }, [authReady, isAdminUser, isDeveloperUnlocked, currentUser?.email]);
+  }, [authReady, isAdminUser, isDeveloperUnlocked]);
 
   // Active ticket chat messages listener
   useEffect(() => {
@@ -477,17 +415,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [adminTickets, tickets, activeTicketForChat, activeTicketIsAdminMode]);
 
-  // Complete accessories list (including inactive/hidden) for Developer Studio
-  const allCatalogAccessories = useMemo<AdminAccessoryItem[]>(() => {
+  // Derived merged accessories
+  const accessories = useMemo<ProductItem[]>(() => {
     const remoteMap = new Map<string, RemoteCatalogItem>();
     remoteCatalogItems
       .filter((i) => i.itemKind === 'accessory')
       .forEach((i) => remoteMap.set(i.id, i));
 
-    const mergedDefaults: AdminAccessoryItem[] = [];
+    const mergedDefaults: ProductItem[] = [];
     for (const def of DEFAULT_ACCESSORIES) {
       const ov = remoteMap.get(def.id);
       if (ov) {
+        if (!ov.active) continue;
         const catKey = ov.categoryKey?.trim() || def.categoryKey;
         const mappedCat = (Object.values(StoreCategory) as string[]).includes(catKey)
           ? (catKey as StoreCategory)
@@ -504,57 +443,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           badgeAr: ov.badgeAr ?? def.badgeAr,
           featuredDeal: ov.featuredDeal,
           warrantyMonths: ov.warrantyMonths,
-          imageData: ov.imageData ?? def.imageData,
-          isActive: ov.active !== false,
-          isBuiltIn: true,
-          hasRemoteOverride: true
+          imageData: ov.imageData ?? def.imageData
         });
         remoteMap.delete(def.id);
       } else {
-        mergedDefaults.push({
-          ...def,
-          isActive: true,
-          isBuiltIn: true,
-          hasRemoteOverride: false
-        });
+        mergedDefaults.push(def);
       }
     }
 
-    const extras: AdminAccessoryItem[] = Array.from(remoteMap.values()).map((r) => {
-      const catKey = r.categoryKey?.trim() || StoreCategory.CHARGERS;
-      const mappedCat = (Object.values(StoreCategory) as string[]).includes(catKey)
-        ? (catKey as StoreCategory)
-        : StoreCategory.CHARGERS;
-      return {
-        id: r.id,
-        titleAr: r.titleAr,
-        subtitleAr: r.subtitleAr ?? 'إكسسوار أصلي من 4R',
-        descriptionAr: r.descriptionAr ?? r.subtitleAr ?? 'منتج مميز متوفر في متجر 4R.',
-        category: mappedCat,
-        categoryKey: catKey,
-        priceEgp: r.priceEgp,
-        originalPriceEgp: r.originalPriceEgp,
-        rating: 4.9,
-        specs: ['ضمان متجر 4R', 'جودة عالية'],
-        accentColor: catKey === StoreCategory.WARRANTY ? '#10B981' : '#06B6D4',
-        badgeAr: r.badgeAr ?? (r.warrantyMonths > 0 ? 'ضمان سنة' : null),
-        featuredDeal: r.featuredDeal,
-        warrantyMonths: r.warrantyMonths,
-        imageData: r.imageData,
-        isActive: r.active !== false,
-        isBuiltIn: false,
-        hasRemoteOverride: true
-      };
-    });
+    const extras: ProductItem[] = Array.from(remoteMap.values())
+      .filter((r) => r.active)
+      .map((r) => {
+        const catKey = r.categoryKey?.trim() || StoreCategory.CHARGERS;
+        const mappedCat = (Object.values(StoreCategory) as string[]).includes(catKey)
+          ? (catKey as StoreCategory)
+          : StoreCategory.CHARGERS;
+        return {
+          id: r.id,
+          titleAr: r.titleAr,
+          subtitleAr: r.subtitleAr ?? 'إكسسوار أصلي من 4R',
+          descriptionAr: r.descriptionAr ?? r.subtitleAr ?? 'منتج مميز متوفر في متجر 4R.',
+          category: mappedCat,
+          categoryKey: catKey,
+          priceEgp: r.priceEgp,
+          originalPriceEgp: r.originalPriceEgp,
+          rating: 4.9,
+          specs: ['ضمان متجر 4R', 'جودة عالية'],
+          accentColor: catKey === StoreCategory.WARRANTY ? '#10B981' : '#06B6D4',
+          badgeAr: r.badgeAr ?? (r.warrantyMonths > 0 ? 'ضمان سنة' : null),
+          featuredDeal: r.featuredDeal,
+          warrantyMonths: r.warrantyMonths,
+          imageData: r.imageData
+        };
+      });
 
     return [...mergedDefaults, ...extras];
   }, [remoteCatalogItems]);
-
-  // Derived active accessories for Storefront
-  const accessories = useMemo<ProductItem[]>(
-    () => allCatalogAccessories.filter((item) => item.isActive),
-    [allCatalogAccessories]
-  );
 
   const filteredAccessories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -574,8 +498,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [accessories, searchQuery, selectedCategoryKey]);
 
-  // Complete games & packages (including inactive/hidden) for Developer Studio
-  const allCatalogGames = useMemo<AdminGameItem[]>(() => {
+  // Derived merged games & packages
+  const games = useMemo<GameTopUpTitle[]>(() => {
     const gameRemoteMap = new Map<string, RemoteCatalogItem>();
     const pkgItems = remoteCatalogItems.filter((i) => i.itemKind === 'topup_package');
     remoteCatalogItems
@@ -589,53 +513,49 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       pkgByGame.get(gid)!.set(p.id, p);
     });
 
-    const mergeAdminPackages = (gameId: string, defaultPkgs: TopUpPackage[]): AdminTopUpPackage[] => {
-      const remotePkgs = new Map(pkgByGame.get(gameId) ?? []);
-      const out: AdminTopUpPackage[] = [];
+    const mergePackages = (gameId: string, defaultPkgs: TopUpPackage[]): TopUpPackage[] => {
+      const remotePkgs = pkgByGame.get(gameId) ?? new Map<string, RemoteCatalogItem>();
+      const out: TopUpPackage[] = [];
       for (const def of defaultPkgs) {
         const ov = remotePkgs.get(def.id);
         if (ov) {
-          out.push({
-            id: def.id,
-            label: ov.titleAr || def.label,
-            amountText: ov.amountText ?? def.amountText,
-            bonusText: ov.badgeAr ?? def.bonusText,
-            priceEgp: ov.priceEgp > 0 ? ov.priceEgp : def.priceEgp,
-            popular: ov.featuredDeal,
-            isActive: ov.active !== false,
-            isBuiltIn: true,
-            hasRemoteOverride: true
-          });
+          if (ov.active) {
+            out.push({
+              id: def.id,
+              label: ov.titleAr || def.label,
+              amountText: ov.amountText ?? def.amountText,
+              bonusText: ov.badgeAr ?? def.bonusText,
+              priceEgp: ov.priceEgp > 0 ? ov.priceEgp : def.priceEgp,
+              popular: ov.featuredDeal
+            });
+          }
           remotePkgs.delete(def.id);
         } else {
-          out.push({
-            ...def,
-            isActive: true,
-            isBuiltIn: true,
-            hasRemoteOverride: false
-          });
+          out.push(def);
         }
       }
       remotePkgs.forEach((r) => {
+        if (!r.active) return;
         out.push({
           id: r.id,
           label: r.titleAr,
           amountText: r.amountText ?? r.titleAr,
           bonusText: r.badgeAr,
           priceEgp: r.priceEgp,
-          popular: r.featuredDeal,
-          isActive: r.active !== false,
-          isBuiltIn: false,
-          hasRemoteOverride: true
+          popular: r.featuredDeal
         });
       });
       return out.sort((a, b) => a.priceEgp - b.priceEgp);
     };
 
-    const mergedGames: AdminGameItem[] = [];
+    const mergedGames: GameTopUpTitle[] = [];
     for (const def of DEFAULT_GAMES) {
       const ov = gameRemoteMap.get(def.id);
       if (ov) {
+        if (!ov.active) {
+          gameRemoteMap.delete(def.id);
+          continue;
+        }
         mergedGames.push({
           ...def,
           nameAr: ov.titleAr || def.nameAr,
@@ -646,24 +566,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           idPlaceholderAr: ov.idPlaceholderAr ?? def.idPlaceholderAr,
           zonePlaceholderAr: ov.zonePlaceholderAr ?? def.zonePlaceholderAr,
           imageData: ov.imageData ?? def.imageData,
-          isActive: ov.active !== false,
-          isBuiltIn: true,
-          hasRemoteOverride: true,
-          packages: mergeAdminPackages(def.id, def.packages)
+          packages: mergePackages(def.id, def.packages)
         });
         gameRemoteMap.delete(def.id);
       } else {
         mergedGames.push({
           ...def,
-          isActive: true,
-          isBuiltIn: true,
-          hasRemoteOverride: false,
-          packages: mergeAdminPackages(def.id, def.packages)
+          packages: mergePackages(def.id, def.packages)
         });
       }
     }
 
     gameRemoteMap.forEach((r) => {
+      if (!r.active) return;
       mergedGames.push({
         id: r.id,
         nameAr: r.titleAr,
@@ -675,27 +590,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         zonePlaceholderAr: r.zonePlaceholderAr ?? 'معرف السيرفر (Zone ID)',
         accentColor: '#22D3EE',
         imageData: r.imageData,
-        isActive: r.active !== false,
-        isBuiltIn: false,
-        hasRemoteOverride: true,
-        packages: mergeAdminPackages(r.id, [])
+        packages: mergePackages(r.id, [])
       });
     });
 
     return mergedGames;
   }, [remoteCatalogItems]);
-
-  // Derived active games & active packages for Storefront
-  const games = useMemo<GameTopUpTitle[]>(
-    () =>
-      allCatalogGames
-        .filter((g) => g.isActive)
-        .map((g) => ({
-          ...g,
-          packages: g.packages.filter((p) => p.isActive)
-        })),
-    [allCatalogGames]
-  );
 
   // Keep selectedGameId valid
   useEffect(() => {
@@ -755,15 +655,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const availablePromoRules = useMemo<PromoRule[]>(() => {
     const map = new Map<string, PromoRule>();
     StoreConfig.PROMO_RULES.forEach((r) => map.set(r.code.toUpperCase(), r));
-    storePromos.forEach((p) => {
-      const codeKey = p.code.trim().toUpperCase();
-      if (!p.active || p.descriptionAr === DELETED_PROMO_MARKER) {
-        map.delete(codeKey);
-      } else {
+    storePromos
+      .filter((p) => p.active)
+      .forEach((p) => {
         const rule = promoCodeToRule(p);
         map.set(rule.code, rule);
-      }
-    });
+      });
     return Array.from(map.values());
   }, [storePromos]);
 
@@ -850,9 +747,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setGuestSignInReason(null);
       showMessage('أهلاً بك في متجر 4R!');
     } catch (err) {
-      const { shouldIgnore, message } = formatAuthErrorAr(err);
-      if (!shouldIgnore) {
-        showMessage(message);
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user')) {
+        showMessage('تعذر تسجيل الدخول بحساب Google، حاول مرة أخرى');
       }
     }
   }, [showMessage]);
@@ -1353,23 +1250,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (password.length < 6) {
         return { ok: false, error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' };
       }
-      try {
-        const salt = generateSaltHex(16);
-        const passwordHash = await sha256WithSaltHex(password, salt);
-        await storeRepository.saveDeveloperAuth({
-          username: cleanUser,
-          passwordHash,
-          salt
-        });
-        setIsDeveloperUnlocked(true);
-        showMessage('تم حفظ بيانات دخول استوديو المطور');
-        return { ok: true };
-      } catch (err) {
-        const msg = isPermissionDeniedError(err)
-          ? 'صلاحية الحفظ مرفوضة في Firestore Rules — تأكد من إضافة إيميلك في isAdmin().'
-          : 'تعذر حفظ بيانات المطور — تحقق من الاتصال وحاول مرة أخرى.';
-        return { ok: false, error: msg };
-      }
+      const salt = generateSaltHex(16);
+      const passwordHash = await sha256WithSaltHex(password, salt);
+      await storeRepository.saveDeveloperAuth({
+        username: cleanUser,
+        passwordHash,
+        salt
+      });
+      setIsDeveloperUnlocked(true);
+      showMessage('تم حفظ بيانات دخول استوديو المطور');
+      return { ok: true };
     },
     [showMessage]
   );
@@ -1410,8 +1300,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     accessories,
     filteredAccessories,
     games,
-    allCatalogAccessories,
-    allCatalogGames,
     flashOffers,
     uiSlots,
     availablePromoRules,
@@ -1433,7 +1321,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     warrantyRequests,
     developerAuthRecord,
     isDeveloperUnlocked,
-    adminSyncError,
     adminOrders,
     adminTickets,
     adminWarrantyRequests,
