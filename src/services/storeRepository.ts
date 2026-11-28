@@ -338,7 +338,10 @@ export const storeRepository = {
   },
 
   // --- Admin Listeners ---
-  observeDeveloperAuth(onData: (record: DeveloperAuthRecord | null) => void): Unsubscribe {
+  observeDeveloperAuth(
+    onData: (record: DeveloperAuthRecord | null) => void,
+    onError?: (err: unknown) => void
+  ): Unsubscribe {
     const path = 'store_settings/developer_auth';
     return onSnapshot(
       doc(db, 'store_settings', 'developer_auth'),
@@ -355,11 +358,20 @@ export const storeRepository = {
           updatedAt: d.updatedAt as Timestamp | undefined
         });
       },
-      (err) => handleFirestoreError(err, OperationType.GET, path)
+      (err) => {
+        if (onError) {
+          onError(err);
+          return;
+        }
+        handleFirestoreError(err, OperationType.GET, path);
+      }
     );
   },
 
-  observeAllOrdersForAdmin(onData: (orders: StoreOrder[]) => void): Unsubscribe {
+  observeAllOrdersForAdmin(
+    onData: (orders: StoreOrder[]) => void,
+    onError?: (err: unknown) => void
+  ): Unsubscribe {
     const path = 'collectionGroup:orders';
     return onSnapshot(
       collectionGroup(db, 'orders'),
@@ -368,11 +380,20 @@ export const storeRepository = {
         list.sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => {
+        if (onError) {
+          onError(err);
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
     );
   },
 
-  observeAllTicketsForAdmin(onData: (tickets: SupportTicket[]) => void): Unsubscribe {
+  observeAllTicketsForAdmin(
+    onData: (tickets: SupportTicket[]) => void,
+    onError?: (err: unknown) => void
+  ): Unsubscribe {
     const path = 'collectionGroup:tickets';
     return onSnapshot(
       collectionGroup(db, 'tickets'),
@@ -384,12 +405,19 @@ export const storeRepository = {
         );
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => {
+        if (onError) {
+          onError(err);
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
     );
   },
 
   observeAllWarrantyRequestsForAdmin(
-    onData: (items: WarrantyReplacementRequest[]) => void
+    onData: (items: WarrantyReplacementRequest[]) => void,
+    onError?: (err: unknown) => void
   ): Unsubscribe {
     const path = 'collectionGroup:warranty_requests';
     return onSnapshot(
@@ -402,7 +430,13 @@ export const storeRepository = {
         );
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => {
+        if (onError) {
+          onError(err);
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
     );
   },
 

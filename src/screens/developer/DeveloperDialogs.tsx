@@ -42,6 +42,7 @@ export interface GameEditDraft {
   zonePlaceholderAr: string;
   requiresServerZone: boolean;
   imageData: string;
+  defaultImageUrl?: string | null;
   active: boolean;
 }
 
@@ -103,27 +104,33 @@ export const CatalogItemEditorModal: React.FC<{
     }
     const targetId = draft.id ?? `custom_${Date.now()}`;
     setSaving(true);
-    await onSave(targetId, {
-      id: targetId,
-      itemKind: draft.itemKind,
-      titleAr: cleanTitle,
-      subtitleAr: subtitleAr.trim() || null,
-      descriptionAr: descriptionAr.trim() || null,
-      categoryKey: isAccessory ? categoryKey : null,
-      gameId: !isAccessory ? gameId : null,
-      amountText: !isAccessory ? amountText.trim() || cleanTitle : null,
-      priceEgp: Math.round(parsedPrice),
-      originalPriceEgp:
-        Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
-      badgeAr: badgeAr.trim() || null,
-      imageData: isAccessory ? imageData.trim() || null : null,
-      featuredDeal,
-      warrantyMonths: isAccessory && (hasWarranty || categoryKey === StoreCategory.WARRANTY) ? 12 : 0,
-      requiresServerZone: false,
-      active
-    });
-    setSaving(false);
-    onClose();
+    setErrorMsg(null);
+    try {
+      await onSave(targetId, {
+        id: targetId,
+        itemKind: draft.itemKind,
+        titleAr: cleanTitle,
+        subtitleAr: subtitleAr.trim() || null,
+        descriptionAr: descriptionAr.trim() || null,
+        categoryKey: isAccessory ? categoryKey : null,
+        gameId: !isAccessory ? gameId : null,
+        amountText: !isAccessory ? amountText.trim() || cleanTitle : null,
+        priceEgp: Math.round(parsedPrice),
+        originalPriceEgp:
+          Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
+        badgeAr: badgeAr.trim() || null,
+        imageData: isAccessory ? imageData.trim() || null : null,
+        featuredDeal,
+        warrantyMonths: isAccessory && (hasWarranty || categoryKey === StoreCategory.WARRANTY) ? 12 : 0,
+        requiresServerZone: false,
+        active
+      });
+      onClose();
+    } catch {
+      setErrorMsg('تعذر الحفظ في قاعدة البيانات — تحقق من الصلاحيات أو الاتصال');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -374,25 +381,33 @@ export const GameTitleEditorModal: React.FC<{
     }
     const targetId = draft.id ?? `game_${Date.now()}`;
     setSaving(true);
-    await onSave(targetId, {
-      id: targetId,
-      itemKind: 'game_title',
-      titleAr: nameAr.trim(),
-      nameEn: nameEn.trim() || nameAr.trim(),
-      currencyNameAr: currencyNameAr.trim() || 'شحن مباشر',
-      deliveryTimeAr: deliveryTimeAr.trim() || 'شحن فوري عبر ID',
-      idPlaceholderAr: idPlaceholderAr.trim() || 'أدخل معرّف اللاعب (Player ID)',
-      zonePlaceholderAr: zonePlaceholderAr.trim() || 'معرف السيرفر (Zone ID)',
-      requiresServerZone,
-      imageData: imageData.trim() || null,
-      priceEgp: 0,
-      featuredDeal: false,
-      warrantyMonths: 0,
-      active
-    });
-    setSaving(false);
-    onClose();
+    setErrorMsg(null);
+    try {
+      await onSave(targetId, {
+        id: targetId,
+        itemKind: 'game_title',
+        titleAr: nameAr.trim(),
+        nameEn: nameEn.trim() || nameAr.trim(),
+        currencyNameAr: currencyNameAr.trim() || 'شحن مباشر',
+        deliveryTimeAr: deliveryTimeAr.trim() || 'شحن فوري عبر ID',
+        idPlaceholderAr: idPlaceholderAr.trim() || 'أدخل معرّف اللاعب (Player ID)',
+        zonePlaceholderAr: zonePlaceholderAr.trim() || 'معرف السيرفر (Zone ID)',
+        requiresServerZone,
+        imageData: imageData.trim() || null,
+        priceEgp: 0,
+        featuredDeal: false,
+        warrantyMonths: 0,
+        active
+      });
+      onClose();
+    } catch {
+      setErrorMsg('تعذر حفظ اللعبة — تحقق من الصلاحيات أو الاتصال');
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const previewImg = imageData.trim() || draft.defaultImageUrl || '';
 
   return (
     <div
@@ -416,14 +431,21 @@ export const GameTitleEditorModal: React.FC<{
           </button>
         </div>
 
-        {imageData && (
-          <img src={imageData} alt={nameAr} className="w-full h-32 object-cover rounded-2xl" />
+        {previewImg && (
+          <div className="relative">
+            <img src={previewImg} alt={nameAr} className="w-full h-36 object-cover rounded-2xl" />
+            {!imageData.trim() && draft.defaultImageUrl && (
+              <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-lg bg-black/75 text-slate-200 text-[10px] font-bold">
+                الصورة الافتراضية
+              </span>
+            )}
+          </div>
         )}
 
         <div className="flex items-center gap-2">
-          <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2.5 text-xs font-bold cursor-pointer">
+          <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2.5 text-xs font-bold cursor-pointer hover:border-[var(--primary)]">
             <ImagePlus className="w-4 h-4" />
-            {processingImg ? 'جاري التحميل...' : 'اختيار صورة'}
+            {processingImg ? 'جاري التحميل...' : 'تغيير صورة اللعبة من الجهاز'}
             <input type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
           </label>
           {imageData && (
@@ -431,11 +453,22 @@ export const GameTitleEditorModal: React.FC<{
               type="button"
               onClick={() => setImageData('')}
               className="p-2.5 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+              title="العودة للصورة الافتراضية"
             >
               <Trash2 className="w-4 h-4" />
             </button>
           )}
         </div>
+
+        {!imageData.startsWith('data:image') && (
+          <input
+            type="url"
+            value={imageData}
+            onChange={(e) => setImageData(e.target.value)}
+            placeholder="أو رابط صورة اللعبة (https://...)"
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs"
+          />
+        )}
 
         <input
           type="text"
@@ -557,24 +590,30 @@ export const FlashOfferEditorModal: React.FC<{
     const parsedOrig = Number(StoreConfig.normalizeDigits(origText));
     const itemId = existing?.id ?? `offer_${Date.now()}`;
     setSaving(true);
-    await onSave(itemId, {
-      id: itemId,
-      itemKind: 'flash_offer',
-      titleAr: title.trim(),
-      subtitleAr: subtitle.trim() || null,
-      descriptionAr: description.trim() || null,
-      priceEgp: Math.round(parsedPrice),
-      originalPriceEgp:
-        Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
-      badgeAr: badge.trim() || null,
-      imageData: imageData.trim() || null,
-      featuredDeal: true,
-      warrantyMonths: 0,
-      requiresServerZone: false,
-      active
-    });
-    setSaving(false);
-    onClose();
+    setErrorMsg(null);
+    try {
+      await onSave(itemId, {
+        id: itemId,
+        itemKind: 'flash_offer',
+        titleAr: title.trim(),
+        subtitleAr: subtitle.trim() || null,
+        descriptionAr: description.trim() || null,
+        priceEgp: Math.round(parsedPrice),
+        originalPriceEgp:
+          Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
+        badgeAr: badge.trim() || null,
+        imageData: imageData.trim() || null,
+        featuredDeal: true,
+        warrantyMonths: 0,
+        requiresServerZone: false,
+        active
+      });
+      onClose();
+    } catch {
+      setErrorMsg('تعذر حفظ العرض — تحقق من الصلاحيات أو الاتصال');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -711,18 +750,24 @@ export const PromoCodeEditorModal: React.FC<{
     }
     const promoId = existing?.id || cleanCode;
     setSaving(true);
-    await onSave(promoId, {
-      id: promoId,
-      code: cleanCode,
-      discountType,
-      discountValue: parsedVal,
-      minOrderEgp: Math.max(0, Number(StoreConfig.normalizeDigits(minOrder)) || 0),
-      maxDiscountEgp: Math.max(0, Number(StoreConfig.normalizeDigits(maxDiscount)) || 300),
-      descriptionAr: description.trim(),
-      active
-    });
-    setSaving(false);
-    onClose();
+    setErrorMsg(null);
+    try {
+      await onSave(promoId, {
+        id: promoId,
+        code: cleanCode,
+        discountType,
+        discountValue: parsedVal,
+        minOrderEgp: Math.max(0, Number(StoreConfig.normalizeDigits(minOrder)) || 0),
+        maxDiscountEgp: Math.max(0, Number(StoreConfig.normalizeDigits(maxDiscount)) || 300),
+        descriptionAr: description.trim(),
+        active
+      });
+      onClose();
+    } catch {
+      setErrorMsg('تعذر حفظ البرومو كود — تحقق من الصلاحيات أو الاتصال');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -830,14 +875,16 @@ export const AnnouncementEditorModal: React.FC<{
   open: boolean;
   existing: StoreAnnouncement | null;
   games: GameTopUpTitle[];
+  categoryEntries?: Array<[string, string]>;
   onClose: () => void;
   onSave: (id: string, ann: StoreAnnouncement, isEdit: boolean) => Promise<void>;
-}> = ({ open, existing, games, onClose, onSave }) => {
+}> = ({ open, existing, games, categoryEntries = [], onClose, onSave }) => {
   const [title, setTitle] = useState(existing?.titleAr ?? '');
   const [body, setBody] = useState(existing?.bodyAr ?? '');
   const [kind, setKind] = useState(existing?.kind ?? AnnouncementKind.OFFER);
   const [promoCode, setPromoCode] = useState(existing?.promoCode ?? '');
   const [targetGameId, setTargetGameId] = useState(existing?.targetGameId ?? '');
+  const [targetCategoryKey, setTargetCategoryKey] = useState(existing?.targetCategoryKey ?? '');
   const [imageData, setImageData] = useState(existing?.imageData ?? '');
   const [pinned, setPinned] = useState(existing?.pinned ?? true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -860,24 +907,31 @@ export const AnnouncementEditorModal: React.FC<{
     }
     const docId = existing?.id ?? `ann_${Date.now()}`;
     setSaving(true);
-    await onSave(
-      docId,
-      {
-        id: docId,
-        titleAr: title.trim(),
-        bodyAr: body.trim(),
-        kind,
-        promoCode: promoCode.trim() || null,
-        targetGameId: targetGameId.trim() || null,
-        imageData: imageData.trim() || null,
-        pinned,
-        active: existing?.active ?? true,
-        createdAt: existing?.createdAt
-      },
-      Boolean(existing)
-    );
-    setSaving(false);
-    onClose();
+    setErrorMsg(null);
+    try {
+      await onSave(
+        docId,
+        {
+          id: docId,
+          titleAr: title.trim(),
+          bodyAr: body.trim(),
+          kind,
+          promoCode: promoCode.trim() || null,
+          targetGameId: targetGameId.trim() || null,
+          targetCategoryKey: targetCategoryKey.trim() || null,
+          imageData: imageData.trim() || null,
+          pinned,
+          active: existing?.active ?? true,
+          createdAt: existing?.createdAt
+        },
+        Boolean(existing)
+      );
+      onClose();
+    } catch {
+      setErrorMsg('تعذر إرسال الإشعار — تحقق من الصلاحيات أو الاتصال');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -947,6 +1001,21 @@ export const AnnouncementEditorModal: React.FC<{
             </option>
           ))}
         </select>
+
+        {categoryEntries.length > 0 && (
+          <select
+            value={targetCategoryKey}
+            onChange={(e) => setTargetCategoryKey(e.target.value)}
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs"
+          >
+            <option value="">بدون توجيه لقسم معين</option>
+            {categoryEntries.map(([key, label]) => (
+              <option key={key} value={key}>
+                توجيه لقسم: {label}
+              </option>
+            ))}
+          </select>
+        )}
 
         <div className="flex items-center gap-2">
           <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2 text-xs font-bold cursor-pointer">

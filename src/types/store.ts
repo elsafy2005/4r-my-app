@@ -151,7 +151,11 @@ export const StoreUiSlots = {
   HERO_BANNER: 'ui_hero_banner',
   ACCESSORIES_BANNER: 'ui_accessories_banner',
   GAMING_BANNER: 'ui_gaming_banner',
-  STORE_LOGO: 'ui_store_logo'
+  STORE_LOGO: 'ui_store_logo',
+  FLASH_SECTION_TEXT: 'ui_text_flash_section',
+  GAMES_SECTION_TEXT: 'ui_text_games_section',
+  ACCESSORIES_SECTION_TEXT: 'ui_text_accessories_section',
+  WARRANTY_SECTION_TEXT: 'ui_text_warranty_section'
 } as const;
 
 export interface ProductItem {

@@ -63,7 +63,10 @@ const AppShell: React.FC = () => {
     { id: 'orders', label: 'طلباتي', icon: User }
   ];
 
-  const storeLogoSrc = uiSlots[StoreUiSlots.STORE_LOGO]?.imageData || STORE_ASSET_IMAGES.appLogo;
+  const storeLogoSlot = uiSlots[StoreUiSlots.STORE_LOGO];
+  const storeLogoSrc = storeLogoSlot?.imageData || STORE_ASSET_IMAGES.appLogo;
+  const storeBrandTitle = storeLogoSlot?.titleAr?.trim() || '4R Store';
+  const storeBrandSub = storeLogoSlot?.subtitleAr?.trim() || 'متجر 4R الرسمي';
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-app)] text-[var(--text-main)]">
@@ -80,13 +83,13 @@ const AppShell: React.FC = () => {
           >
             <img
               src={storeLogoSrc}
-              alt="4R"
+              alt={storeBrandTitle}
               draggable={false}
               className="w-10 h-10 rounded-xl object-cover border border-cyan-400/30"
             />
             <div>
-              <p className="text-base font-black">4R Store</p>
-              <p className="text-[11px] text-[var(--text-muted)]">متجر 4R الرسمي</p>
+              <p className="text-base font-black">{storeBrandTitle}</p>
+              <p className="text-[11px] text-[var(--text-muted)]">{storeBrandSub}</p>
             </div>
           </div>
 
