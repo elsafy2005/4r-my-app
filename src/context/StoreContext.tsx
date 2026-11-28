@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { auth, signInWithGoogle, signOutUser } from '../firebase';
+import { auth, redirectResultPromise, signInWithGoogle, signOutUser } from '../firebase';
 import { PromoRule, StoreConfig } from '../config/storeConfig';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../data/storeCatalog';
 import { storeRepository } from '../services/storeRepository';
@@ -289,54 +289,67 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     saveGuestCart(guestCartItems);
   }, [guestCartItems]);
 
-  // Auth listener & guest cart sync
+  // Auth listener & guest cart sync (مع انتظار نتيجة التوجيه على الموبايل أولاً)
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      setAuthReady(true);
+    let unsub: (() => void) | undefined;
+    let cancelled = false;
 
-      if (!user) {
-        setUserCartItems([]);
-        setOrders([]);
-        setSavedAccounts([]);
-        setFavoriteIds(new Set());
-        setTickets([]);
-        setWarrantyRequests([]);
-        setDeveloperAuthRecord(null);
-        setIsDeveloperUnlocked(false);
-        setDeveloperStudioOpen(false);
-        setAdminOrders([]);
-        setAdminTickets([]);
-        setAdminWarrantyRequests([]);
-        return;
-      }
+    void redirectResultPromise.finally(() => {
+      if (cancelled) return;
+      unsub = onAuthStateChanged(auth, async (user) => {
+        setCurrentUser(user);
+        setAuthReady(true);
 
-      // Migrate guest cart if present
-      const pendingGuest = loadGuestCart();
-      if (pendingGuest.length > 0) {
-        try {
-          for (const g of pendingGuest) {
-            await storeRepository.addOrIncrementCartItem({
-              uid: user.uid,
-              productId: g.productId,
-              title: g.title,
-              itemType: g.itemType === CartItemType.TOPUP ? CartItemType.TOPUP : CartItemType.ACCESSORY,
-              unitPrice: g.unitPrice,
-              quantityDelta: g.quantity,
-              packageLabel: g.packageLabel,
-              playerId: g.playerId,
-              serverZone: g.serverZone
-            });
-          }
-          setGuestCartItems([]);
-          saveGuestCart([]);
-          showMessage('تم نقل عناصر السلة إلى حسابك بنجاح');
-        } catch {
-          // ignore silent sync error
+        if (!user) {
+          setUserCartItems([]);
+          setOrders([]);
+          setSavedAccounts([]);
+          setFavoriteIds(new Set());
+          setTickets([]);
+          setWarrantyRequests([]);
+          setDeveloperAuthRecord(null);
+          setIsDeveloperUnlocked(false);
+          setDeveloperStudioOpen(false);
+          setAdminOrders([]);
+          setAdminTickets([]);
+          setAdminWarrantyRequests([]);
+          return;
         }
-      }
+
+        // Migrate guest cart in background without blocking UI
+        const pendingGuest = loadGuestCart();
+        if (pendingGuest.length > 0) {
+          void (async () => {
+            try {
+              for (const g of pendingGuest) {
+                await storeRepository.addOrIncrementCartItem({
+                  uid: user.uid,
+                  productId: g.productId,
+                  title: g.title,
+                  itemType:
+                    g.itemType === CartItemType.TOPUP ? CartItemType.TOPUP : CartItemType.ACCESSORY,
+                  unitPrice: g.unitPrice,
+                  quantityDelta: g.quantity,
+                  packageLabel: g.packageLabel,
+                  playerId: g.playerId,
+                  serverZone: g.serverZone
+                });
+              }
+              setGuestCartItems([]);
+              saveGuestCart([]);
+              showMessage('تم نقل عناصر السلة إلى حسابك بنجاح');
+            } catch {
+              // ignore silent sync error
+            }
+          })();
+        }
+      });
     });
-    return unsub;
+
+    return () => {
+      cancelled = true;
+      if (unsub) unsub();
+    };
   }, [showMessage]);
 
   // Public listeners
