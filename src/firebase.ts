@@ -12,12 +12,25 @@ import {
 import {
   doc,
   getDocFromServer,
-  getFirestore
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+// تفعيل التخزين المؤقت المحلي لفتح البيانات فوراً على الموبايل وتقليل وقت الانتظار
+export const db = initializeFirestore(
+  app,
+  {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager()
+    })
+  },
+  firebaseConfig.firestoreDatabaseId
+);
+
 export const auth = getAuth(app);
 auth.languageCode = 'ar';
 
@@ -101,8 +114,6 @@ export async function testConnection(): Promise<void> {
     }
   }
 }
-
-void testConnection();
 
 // دالة اكتشاف الموبايل أو تطبيق الأندرويد (WebView)
 function isMobileOrWebView(): boolean {
