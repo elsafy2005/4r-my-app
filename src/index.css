@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: 'Cairo';
+  src: url('/assets/fonts/cairo.ttf') format('truetype');
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Tajawal';
+  src: url('/assets/fonts/tajawal.ttf') format('truetype');
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'IBMPlexArabic';
+  src: url('/assets/fonts/ibm_plex_sans_arabic.ttf') format('truetype');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg-app: #F4F7FB;
+  --bg-surface: #FFFFFF;
+  --bg-card: #E8EFF7;
+  --bg-elevated: #DFE8F3;
+  --border-color: #CBD5E1;
+  --text-main: #0F172A;
+  --text-muted: #475569;
+  --primary: #0891B2;
+  --primary-container: #CFFAFE;
+  --on-primary-container: #002833;
+  --secondary: #F59E0B;
+  --secondary-container: #FEF3C7;
+  --on-secondary-container: #451A03;
+  --tertiary: #6366F1;
+  --emerald: #10B981;
+  --coral: #F43F5E;
+  --amber: #F59E0B;
+}
+
+.dark {
+  --bg-app: #0A101F;
+  --bg-surface: #0F172A;
+  --bg-card: #19243C;
+  --bg-elevated: #1E293B;
+  --border-color: #334155;
+  --text-main: #F1F5F9;
+  --text-muted: #94A3B8;
+  --primary: #22D3EE;
+  --primary-container: #0E3A4D;
+  --on-primary-container: #A5F3FC;
+  --secondary: #FBBF24;
+  --secondary-container: #452807;
+  --on-secondary-container: #FDE68A;
+  --tertiary: #6366F1;
+  --emerald: #10B981;
+  --coral: #F43F5E;
+  --amber: #F59E0B;
+}
+
+html,
+body {
+  font-family: 'Cairo', 'Tajawal', 'IBMPlexArabic', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-app);
+  color: var(--text-main);
+  direction: rtl;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+}
+
+/* iOS PWA Safe Area Utilities */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes shimmerSlide {
+  0% {
+    background-position: -400px 0;
+  }
+  100% {
+    background-position: 400px 0;
+  }
+}
+
+.shimmer-box {
+  background: linear-gradient(90deg, var(--bg-card) 25%, var(--bg-elevated) 50%, var(--bg-card) 75%);
+  background-size: 800px 100%;
+  animation: shimmerSlide 1.3s infinite linear;
+}

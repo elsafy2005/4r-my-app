@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>4R</title>
+    <meta name="description" content="متجر 4R لبيع إكسسوارات الموبايل وشحن الألعاب" />
+    <meta property="og:title" content="4R" />
+    <meta property="og:description" content="متجر 4R لبيع إكسسوارات الموبايل وشحن الألعاب" />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#0A101F" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="4R" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+  </head>
+  <body style="margin:0;background-color:#0A101F;color:#F1F5F9;font-family:system-ui,-apple-system,sans-serif" class="bg-[#0A101F] text-[#F1F5F9] antialiased selection:bg-cyan-400/30">
+    <div id="root">
+      <div id="boot-fallback" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;direction:rtl;">
+        <div style="max-width:420px;width:100%;background:#0F172A;border:1px solid #334155;border-radius:24px;padding:24px;">
+          <div style="font-size:22px;font-weight:800;color:#22D3EE;margin-bottom:8px;">متجر 4R</div>
+          <p id="boot-status" style="margin:0;font-size:14px;color:#94A3B8;line-height:1.7;">جارٍ تحميل المتجر...</p>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var statusEl = document.getElementById('boot-status');
+        if (window.location.protocol === 'file:' && statusEl) {
+          statusEl.innerHTML =
+            'لا يمكن فتح ملف <b>index.html</b> مباشرة من الجهاز (<code>file://</code>) لأن التطبيق مبني بـ React و Vite.<br/><br/>افتح رابط التطبيق المباشر أو شغّل الخادم عبر <code>npm run dev</code> ثم افتح <code>http://localhost:3000</code>.';
+        }
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

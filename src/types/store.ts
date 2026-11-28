@@ -1,0 +1,487 @@
+import { Timestamp } from 'firebase/firestore';
+import { PromoRule, StoreConfig } from '../config/storeConfig';
+
+export enum StoreCategory {
+  ALL = 'all',
+  CHARGERS = 'chargers',
+  AUDIO = 'audio',
+  PROTECTION = 'protection',
+  GAMING_GEAR = 'gaming_gear',
+  WARRANTY = 'warranty',
+  GAME_TOPUP = 'game_topup'
+}
+
+export const STORE_CATEGORY_LABELS: Record<StoreCategory, string> = {
+  [StoreCategory.ALL]: 'الكل',
+  [StoreCategory.CHARGERS]: 'شواحن وكابلات',
+  [StoreCategory.AUDIO]: 'سماعات وصوتيات',
+  [StoreCategory.PROTECTION]: 'حماية وجرابات',
+  [StoreCategory.GAMING_GEAR]: 'إكسسوارات جيمنج',
+  [StoreCategory.WARRANTY]: 'منتجات بضمان',
+  [StoreCategory.GAME_TOPUP]: 'شحن ألعاب'
+};
+
+export enum CartItemType {
+  ACCESSORY = 'accessory',
+  TOPUP = 'topup'
+}
+
+export enum OrderStatus {
+  AWAITING_PAYMENT_REVIEW = 'awaiting_payment_review',
+  PENDING = 'pending',
+  PROCESSING = 'processing',
+  COMPLETED = 'completed',
+  CANCELLED = 'cancelled'
+}
+
+export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
+  [OrderStatus.AWAITING_PAYMENT_REVIEW]: 'بانتظار تأكيد الدفع',
+  [OrderStatus.PENDING]: 'قيد التجهيز',
+  [OrderStatus.PROCESSING]: 'تم تأكيد الدفع • جاري التنفيذ',
+  [OrderStatus.COMPLETED]: 'مكتمل',
+  [OrderStatus.CANCELLED]: 'ملغي'
+};
+
+export function orderStatusFromKey(raw: string): OrderStatus {
+  return (Object.values(OrderStatus) as string[]).includes(raw)
+    ? (raw as OrderStatus)
+    : OrderStatus.AWAITING_PAYMENT_REVIEW;
+}
+
+export enum PaymentMethod {
+  VODAFONE_CASH = 'vodafone_cash',
+  INSTAPAY = 'instapay',
+  CASH = 'cash'
+}
+
+export const PAYMENT_METHOD_META: Record<
+  PaymentMethod,
+  { key: PaymentMethod; labelAr: string; subtitleAr: string; targetNumber: string | null }
+> = {
+  [PaymentMethod.VODAFONE_CASH]: {
+    key: PaymentMethod.VODAFONE_CASH,
+    labelAr: 'فودافون كاش',
+    subtitleAr: `حوّل المبلغ إلى ${StoreConfig.VODAFONE_CASH_NUMBER}`,
+    targetNumber: StoreConfig.VODAFONE_CASH_NUMBER
+  },
+  [PaymentMethod.INSTAPAY]: {
+    key: PaymentMethod.INSTAPAY,
+    labelAr: 'إنستاباي (InstaPay)',
+    subtitleAr: `حوّل المبلغ إلى ${StoreConfig.INSTAPAY_NUMBER}`,
+    targetNumber: StoreConfig.INSTAPAY_NUMBER
+  },
+  [PaymentMethod.CASH]: {
+    key: PaymentMethod.CASH,
+    labelAr: 'الدفع عند الاستلام',
+    subtitleAr: 'متاح لطلبات إكسسوارات الموبايل فقط',
+    targetNumber: null
+  }
+};
+
+export function paymentMethodDisplayLabel(raw: string): string {
+  if (raw === 'card') return 'بطاقة بنكية (طلب سابق)';
+  if (raw in PAYMENT_METHOD_META) {
+    return PAYMENT_METHOD_META[raw as PaymentMethod].labelAr;
+  }
+  return PAYMENT_METHOD_META[PaymentMethod.VODAFONE_CASH].labelAr;
+}
+
+export enum TicketStatus {
+  OPEN = 'open',
+  ANSWERED = 'answered',
+  CLOSED = 'closed'
+}
+
+export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
+  [TicketStatus.OPEN]: 'مفتوحة • بانتظار الرد',
+  [TicketStatus.ANSWERED]: 'تم الرد من المطور',
+  [TicketStatus.CLOSED]: 'مغلقة'
+};
+
+export function ticketStatusFromKey(raw: string): TicketStatus {
+  return (Object.values(TicketStatus) as string[]).includes(raw)
+    ? (raw as TicketStatus)
+    : TicketStatus.OPEN;
+}
+
+export enum TicketSenderRole {
+  CUSTOMER = 'customer',
+  ADMIN = 'admin'
+}
+
+export enum AnnouncementKind {
+  OFFER = 'offer',
+  PRODUCT = 'product',
+  ALERT = 'alert'
+}
+
+export const ANNOUNCEMENT_KIND_LABELS: Record<AnnouncementKind, string> = {
+  [AnnouncementKind.OFFER]: 'عرض وخصم',
+  [AnnouncementKind.PRODUCT]: 'منتج جديد',
+  [AnnouncementKind.ALERT]: 'تنبيه مهم'
+};
+
+export function announcementKindFromKey(raw: string): AnnouncementKind {
+  return (Object.values(AnnouncementKind) as string[]).includes(raw)
+    ? (raw as AnnouncementKind)
+    : AnnouncementKind.OFFER;
+}
+
+export enum ReplacementStatus {
+  PENDING = 'pending',
+  APPROVED = 'approved',
+  COMPLETED = 'completed',
+  REJECTED = 'rejected'
+}
+
+export const REPLACEMENT_STATUS_LABELS: Record<ReplacementStatus, string> = {
+  [ReplacementStatus.PENDING]: 'قيد المراجعة',
+  [ReplacementStatus.APPROVED]: 'تمت الموافقة للاستبدال',
+  [ReplacementStatus.COMPLETED]: 'تم الاستبدال بنجاح',
+  [ReplacementStatus.REJECTED]: 'مرفوض (مخالف لشروط الضمان)'
+};
+
+export function replacementStatusFromKey(raw: string): ReplacementStatus {
+  return (Object.values(ReplacementStatus) as string[]).includes(raw)
+    ? (raw as ReplacementStatus)
+    : ReplacementStatus.PENDING;
+}
+
+export const StoreUiSlots = {
+  HERO_BANNER: 'ui_hero_banner',
+  ACCESSORIES_BANNER: 'ui_accessories_banner',
+  GAMING_BANNER: 'ui_gaming_banner',
+  STORE_LOGO: 'ui_store_logo'
+} as const;
+
+export interface ProductItem {
+  id: string;
+  titleAr: string;
+  subtitleAr: string;
+  descriptionAr: string;
+  category: StoreCategory;
+  categoryKey: string;
+  priceEgp: number;
+  originalPriceEgp?: number | null;
+  rating: number;
+  specs: string[];
+  accentColor: string;
+  badgeAr?: string | null;
+  featuredDeal: boolean;
+  warrantyMonths: number;
+  imageUrl?: string | null;
+  imageData?: string | null;
+}
+
+export function productHasOneYearWarranty(product: ProductItem): boolean {
+  return product.warrantyMonths > 0 || product.categoryKey === StoreCategory.WARRANTY;
+}
+
+export interface TopUpPackage {
+  id: string;
+  label: string;
+  amountText: string;
+  bonusText?: string | null;
+  priceEgp: number;
+  popular?: boolean;
+}
+
+export interface GameTopUpTitle {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  currencyNameAr: string;
+  deliveryTimeAr: string;
+  requiresServerZone: boolean;
+  idPlaceholderAr: string;
+  zonePlaceholderAr: string;
+  accentColor: string;
+  packages: TopUpPackage[];
+  imageUrl?: string | null;
+  imageData?: string | null;
+}
+
+export interface CartItem {
+  id: string;
+  userId: string;
+  productId: string;
+  title: string;
+  itemType: string;
+  unitPrice: number;
+  quantity: number;
+  packageLabel?: string | null;
+  playerId?: string | null;
+  serverZone?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface StoreOrder {
+  id: string;
+  userId: string;
+  orderNumber: string;
+  status: string;
+  paymentMethod: string;
+  itemsSummary: string;
+  itemsCount: number;
+  subtotal: number;
+  discount: number;
+  shippingFee: number;
+  totalAmount: number;
+  hasPhysicalItems: boolean;
+  paymentVerified: boolean;
+  payerPhone?: string | null;
+  transferredAmount?: number | null;
+  customerEmail?: string | null;
+  recipientName?: string | null;
+  phone?: string | null;
+  shippingAddress?: string | null;
+  topUpDetails?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface SavedGameAccount {
+  id: string;
+  userId: string;
+  gameId: string;
+  gameName: string;
+  playerId: string;
+  serverZone?: string | null;
+  nickname?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface FavoriteItem {
+  id: string;
+  userId: string;
+  productId: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface SupportTicket {
+  id: string;
+  userId: string;
+  orderId: string;
+  orderNumber: string;
+  orderTotal: number;
+  paymentMethod: string;
+  subject: string;
+  status: string;
+  lastMessage: string;
+  customerEmail?: string | null;
+  customerName?: string | null;
+  unreadForAdmin: boolean;
+  unreadForCustomer: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface TicketMessage {
+  id: string;
+  ticketId: string;
+  senderId: string;
+  senderRole: string;
+  senderName: string;
+  body: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface LiveStoreSettings {
+  shippingFeeEgp: number;
+  freeShippingThresholdEgp: number;
+  vodafoneCashNumber: string;
+  instapayNumber: string;
+  storeNoticeBanner?: string | null;
+  categoryLabels: Record<string, string>;
+  customCategories: Record<string, string>;
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_LIVE_STORE_SETTINGS: LiveStoreSettings = {
+  shippingFeeEgp: StoreConfig.STANDARD_SHIPPING_FEE_EGP,
+  freeShippingThresholdEgp: StoreConfig.FREE_SHIPPING_THRESHOLD_EGP,
+  vodafoneCashNumber: StoreConfig.VODAFONE_CASH_NUMBER,
+  instapayNumber: StoreConfig.INSTAPAY_NUMBER,
+  storeNoticeBanner: null,
+  categoryLabels: {},
+  customCategories: {}
+};
+
+export function labelForCategoryKey(settings: LiveStoreSettings, key: string): string {
+  const customLabel = settings.categoryLabels[key]?.trim();
+  if (customLabel) return customLabel;
+  const addedCat = settings.customCategories[key]?.trim();
+  if (addedCat) return addedCat;
+  if (key in STORE_CATEGORY_LABELS) {
+    return STORE_CATEGORY_LABELS[key as StoreCategory];
+  }
+  return key;
+}
+
+export function allAccessoryCategoryEntries(settings: LiveStoreSettings): Array<[string, string]> {
+  const baseKeys = [
+    StoreCategory.CHARGERS,
+    StoreCategory.AUDIO,
+    StoreCategory.PROTECTION,
+    StoreCategory.GAMING_GEAR,
+    StoreCategory.WARRANTY
+  ];
+  const base: Array<[string, string]> = baseKeys.map((cat) => [
+    cat,
+    labelForCategoryKey(settings, cat)
+  ]);
+  const custom: Array<[string, string]> = Object.entries(settings.customCategories)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .filter(([key, val]) => key.trim().length > 0 && val.trim().length > 0)
+    .map(([key]) => [key, labelForCategoryKey(settings, key)]);
+  return [...base, ...custom];
+}
+
+export function allStoreFilterEntries(settings: LiveStoreSettings): Array<[string, string]> {
+  const allEntry: [string, string] = [
+    StoreCategory.ALL,
+    labelForCategoryKey(settings, StoreCategory.ALL)
+  ];
+  const accessories = allAccessoryCategoryEntries(settings);
+  const topupEntry: [string, string] = [
+    StoreCategory.GAME_TOPUP,
+    labelForCategoryKey(settings, StoreCategory.GAME_TOPUP)
+  ];
+  return [allEntry, ...accessories, topupEntry];
+}
+
+export function targetNumberForMethod(
+  settings: LiveStoreSettings,
+  method: PaymentMethod
+): string | null {
+  if (method === PaymentMethod.VODAFONE_CASH) {
+    return settings.vodafoneCashNumber.trim() || StoreConfig.VODAFONE_CASH_NUMBER;
+  }
+  if (method === PaymentMethod.INSTAPAY) {
+    return settings.instapayNumber.trim() || StoreConfig.INSTAPAY_NUMBER;
+  }
+  return null;
+}
+
+export interface DeveloperAuthRecord {
+  username: string;
+  passwordHash: string;
+  salt: string;
+  updatedAt?: Timestamp | null;
+}
+
+export interface RemoteCatalogItem {
+  id: string;
+  itemKind: string;
+  titleAr: string;
+  subtitleAr?: string | null;
+  descriptionAr?: string | null;
+  categoryKey?: string | null;
+  gameId?: string | null;
+  amountText?: string | null;
+  priceEgp: number;
+  originalPriceEgp?: number | null;
+  badgeAr?: string | null;
+  featuredDeal: boolean;
+  warrantyMonths: number;
+  active: boolean;
+  imageData?: string | null;
+  nameEn?: string | null;
+  currencyNameAr?: string | null;
+  deliveryTimeAr?: string | null;
+  idPlaceholderAr?: string | null;
+  zonePlaceholderAr?: string | null;
+  requiresServerZone: boolean;
+  updatedAt?: Timestamp | null;
+}
+
+export interface StorePromoCode {
+  id: string;
+  code: string;
+  discountType: 'percent' | 'fixed';
+  discountValue: number;
+  minOrderEgp: number;
+  maxDiscountEgp: number;
+  descriptionAr: string;
+  active: boolean;
+  updatedAt?: Timestamp | null;
+}
+
+export function promoCodeToRule(promo: StorePromoCode): PromoRule {
+  const cleanCode = promo.code.trim().toUpperCase();
+  if (promo.discountType === 'fixed') {
+    return {
+      code: cleanCode,
+      percentDiscount: 0,
+      fixedDiscountEgp: Math.max(0, promo.discountValue),
+      minOrderEgp: Math.max(0, promo.minOrderEgp),
+      maxDiscountEgp: Math.max(0, promo.maxDiscountEgp),
+      descriptionAr: promo.descriptionAr.trim() || `خصم ${Math.round(promo.discountValue)} ج.م`
+    };
+  }
+  return {
+    code: cleanCode,
+    percentDiscount: Math.min(0.95, Math.max(0.01, promo.discountValue / 100)),
+    fixedDiscountEgp: 0,
+    minOrderEgp: Math.max(0, promo.minOrderEgp),
+    maxDiscountEgp: promo.maxDiscountEgp > 0 ? promo.maxDiscountEgp : 500000,
+    descriptionAr: promo.descriptionAr.trim() || `خصم ${Math.round(promo.discountValue)}%`
+  };
+}
+
+export interface StoreAnnouncement {
+  id: string;
+  titleAr: string;
+  bodyAr: string;
+  kind: string;
+  promoCode?: string | null;
+  targetGameId?: string | null;
+  targetCategoryKey?: string | null;
+  imageData?: string | null;
+  pinned: boolean;
+  active: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface FlashOfferDeal {
+  id: string;
+  titleAr: string;
+  subtitleAr: string;
+  descriptionAr: string;
+  categoryKey: string;
+  priceEgp: number;
+  originalPriceEgp?: number | null;
+  badgeAr?: string | null;
+  imageData?: string | null;
+  imageUrl?: string | null;
+  accentColor: string;
+  isFromFlashCatalog: boolean;
+}
+
+export function calcDiscountPercent(priceEgp: number, originalPriceEgp?: number | null): number {
+  if (!originalPriceEgp || originalPriceEgp <= priceEgp || originalPriceEgp <= 0) return 0;
+  return Math.min(99, Math.max(1, Math.floor(((originalPriceEgp - priceEgp) / originalPriceEgp) * 100)));
+}
+
+export interface WarrantyReplacementRequest {
+  id: string;
+  userId: string;
+  orderId?: string | null;
+  orderNumber: string;
+  purchaseTimestampMillis?: number | null;
+  productId: string;
+  productTitle: string;
+  customerEmail?: string | null;
+  customerPhone: string;
+  issueDescription: string;
+  noCutConfirmed: boolean;
+  noBreakConfirmed: boolean;
+  hasOriginalBoxConfirmed: boolean;
+  status: string;
+  adminNote?: string | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
