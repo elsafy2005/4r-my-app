@@ -1,53 +1,21 @@
 import { initializeApp } from 'firebase/app';
 import {
-  browserLocalPersistence,
   getAuth,
-  getRedirectResult,
   GoogleAuthProvider,
-  setPersistence,
   signInWithPopup,
-  signInWithRedirect,
   signOut as firebaseSignOut
 } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager
+  getFirestore
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-
-// تفعيل التخزين المؤقت المحلي لفتح البيانات فوراً على الموبايل وتقليل وقت الانتظار
-export const db = initializeFirestore(
-  app,
-  {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
-  },
-  firebaseConfig.firestoreDatabaseId
-);
-
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 auth.languageCode = 'ar';
-
-// ضمان حفظ الجلسة في LocalStorage على الموبايل وتطبيق الأندرويد
-export const persistenceReadyPromise = setPersistence(auth, browserLocalPersistence).catch(
-  (err) => {
-    console.error('Persistence error:', err);
-  }
-);
-
-// استقبال نتيجة التوجيه عند تحميل الصفحة لضمان عدم ضياع الجلسة بعد العودة من Google
-export const redirectResultPromise = persistenceReadyPromise
-  .then(() => getRedirectResult(auth))
-  .catch((err) => {
-    console.error('Redirect auth error:', err);
-    return null;
-  });
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -120,31 +88,10 @@ export async function testConnection(): Promise<void> {
   }
 }
 
+void testConnection();
+
 export async function signInWithGoogle(): Promise<void> {
-  await persistenceReadyPromise;
-
-  try {
-    // استخدام Popup كخيار أول على الكمبيوتر والموبايل لتجنب ضياع الكوكيز في Redirect
-    await signInWithPopup(auth, googleProvider);
-  } catch (error: unknown) {
-    const code = (error as { code?: string })?.code || '';
-
-    // إذا قام المستخدم بإغلاق النافذة بنفسه، لا تفعل شيئاً
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      throw error;
-    }
-
-    // التحويل للتوجيه فقط إذا حظر المتصفح أو الـ WebView النوافذ المنبثقة
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
-    ) {
-      await signInWithRedirect(auth, googleProvider);
-      return;
-    }
-
-    throw error;
-  }
+  await signInWithPopup(auth, googleProvider);
 }
 
 export async function signOutUser(): Promise<void> {

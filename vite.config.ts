@@ -9,12 +9,14 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      // تخزين الأيقونات الأساسية فقط مسبقاً لتسريع فتح الموقع على الموبايل
       includeAssets: [
         'apple-touch-icon.png',
         'icon.svg',
         'pwa-192x192.png',
-        'pwa-512x512.png'
+        'pwa-512x512.png',
+        'pwa-maskable-512x512.png',
+        'assets/fonts/*.ttf',
+        'assets/images/*.jpg'
       ],
       manifest: {
         id: '/',
@@ -51,27 +53,10 @@ export default defineConfig({
         ]
       },
       workbox: {
-        // تخزين ملفات الكود الأساسية فقط مسبقاً وعدم حجز الشبكة بالصور الضخمة
-        globPatterns: ['**/*.{js,css,html,ico,svg}'],
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,ttf,woff,woff2}'],
         navigateFallback: '/index.html',
-        // استثناء مسارات مصادقة Firebase و Google لمنع ضياع الجلسة عند العودة من تسجيل الدخول
-        navigateFallbackDenylist: [/^\/__\/auth/, /^\/api/],
         runtimeCaching: [
-          {
-            // تخزين الصور والخطوط عند الحاجة فقط (CacheFirst) بدلاً من تحميلها كلها وقت الفتح
-            urlPattern: /\.(?:png|jpg|jpeg|svg|webp|ttf|woff|woff2)$/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'assets-runtime-cache',
-              expiration: {
-                maxEntries: 50,
-                maxAgeSeconds: 60 * 60 * 24 * 30
-              },
-              cacheableResponse: {
-                statuses: [0, 200]
-              }
-            }
-          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'CacheFirst',
@@ -89,7 +74,8 @@ export default defineConfig({
         ]
       },
       devOptions: {
-        enabled: false
+        enabled: true,
+        type: 'module'
       }
     })
   ],

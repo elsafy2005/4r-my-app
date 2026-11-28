@@ -60,7 +60,6 @@ export const OrdersProfileScreen: React.FC = () => {
   } = useStore();
 
   const [addAccountOpen, setAddAccountOpen] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
   const [ticketOrder, setTicketOrder] = useState<StoreOrder | null>(null);
   const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
 
@@ -81,7 +80,7 @@ export const OrdersProfileScreen: React.FC = () => {
     }
   };
 
-if (!isSignedIn) {
+  if (!isSignedIn) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4">
         <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-6 sm:p-8 text-center space-y-5 shadow-xl">
@@ -96,20 +95,11 @@ if (!isSignedIn) {
           </div>
           <button
             type="button"
-            disabled={signingIn}
-            onClick={async () => {
-              if (signingIn) return;
-              setSigningIn(true);
-              try {
-                await handleGoogleSignIn();
-              } finally {
-                setSigningIn(false);
-              }
-            }}
-            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 disabled:opacity-60 transition cursor-pointer"
+            onClick={() => void handleGoogleSignIn()}
+            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 transition cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
-            {signingIn ? 'جاري فتح حساب Google...' : 'تسجيل الدخول بحساب Google'}
+            تسجيل الدخول بحساب Google
           </button>
           <div className="flex justify-center">
             <PWAInstallButton />
