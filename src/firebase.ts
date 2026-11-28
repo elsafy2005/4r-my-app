@@ -1,8 +1,12 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut
 } from 'firebase/auth';
 import {
@@ -16,6 +20,16 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 auth.languageCode = 'ar';
+
+// ضمان حفظ الجلسة في LocalStorage على الموبايل وتطبيق الأندرويد
+void setPersistence(auth, browserLocalPersistence).catch((err) => {
+  console.error('Persistence error:', err);
+});
+
+// استقبال نتيجة تسجيل الدخول بعد العودة من صفحة Google على الموبايل
+void getRedirectResult(auth).catch((err) => {
+  console.error('Redirect auth error:', err);
+});
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -90,8 +104,31 @@ export async function testConnection(): Promise<void> {
 
 void testConnection();
 
+// دالة اكتشاف الموبايل أو تطبيق الأندرويد (WebView)
+function isMobileOrWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|wv/i.test(ua);
+}
+
 export async function signInWithGoogle(): Promise<void> {
-  await signInWithPopup(auth, googleProvider);
+  // على الموبايل أو تطبيق الأندرويد: استخدم التوجيه المباشر بدلاً من النافذة المنبثقة
+  if (isMobileOrWebView()) {
+    await signInWithRedirect(auth, googleProvider);
+    return;
+  }
+
+  // على الكمبيوتر: استخدم النافذة المنبثقة مع التحويل للتوجيه لو المتصفح حظرها
+  try {
+    await signInWithPopup(auth, googleProvider);
+  } catch (error: unknown) {
+    const code = (error as { code?: string })?.code || '';
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, googleProvider);
+    } else {
+      throw error;
+    }
+  }
 }
 
 export async function signOutUser(): Promise<void> {
