@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Bell,
   Flame,
@@ -12,7 +12,6 @@ import {
   Sparkles,
   Star,
   Sun,
-  Wrench,
   X
 } from 'lucide-react';
 import { formatEgp } from '../config/storeConfig';
@@ -27,6 +26,7 @@ import {
   StoreCategory,
   StoreUiSlots
 } from '../types/store';
+import { useSecretAdminTrigger } from '../hooks/useSecretAdminTrigger';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { categoryIconForKey, StoreCatalogImage } from '../components/StoreUiComponents';
@@ -62,23 +62,9 @@ export const HomeStoreScreen: React.FC = () => {
   } = useStore();
 
   const [detailProduct, setDetailProduct] = useState<ProductItem | null>(null);
+  const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
   const [warrantyModalProduct, setWarrantyModalProduct] = useState<ProductItem | null>(null);
-  const tapCountRef = useRef(0);
-  const lastTapRef = useRef(0);
-
-  const handleTitleSecretTap = () => {
-    if (!isAdminUser) return;
-    const now = Date.now();
-    if (now - lastTapRef.current > 1500) {
-      tapCountRef.current = 0;
-    }
-    lastTapRef.current = now;
-    tapCountRef.current += 1;
-    if (tapCountRef.current >= 5) {
-      tapCountRef.current = 0;
-      openDeveloperStudio();
-    }
-  };
+  const secretTriggerProps = useSecretAdminTrigger(isAdminUser, openDeveloperStudio);
 
   const filterEntries = useMemo(() => allStoreFilterEntries(storeSettings), [storeSettings]);
   const topAnnouncement = activeAnnouncements[0] ?? null;
@@ -106,31 +92,19 @@ export const HomeStoreScreen: React.FC = () => {
       {/* Top Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div
-          onClick={handleTitleSecretTap}
-          className={`flex items-center gap-3 ${isAdminUser ? 'cursor-pointer select-none' : ''}`}
+          {...secretTriggerProps}
+          className={`flex items-center gap-3 ${
+            isAdminUser ? 'cursor-pointer select-none [-webkit-touch-callout:none]' : ''
+          }`}
         >
           <img
             src={storeLogoSrc}
             alt="4R"
+            draggable={false}
             className="w-11 h-11 rounded-2xl object-cover border border-cyan-400/30 shadow-md"
           />
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black tracking-tight">4R Store</h1>
-              {isAdminUser && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openDeveloperStudio();
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-400/30 text-indigo-400 text-[10px] font-bold hover:bg-indigo-500/25 cursor-pointer"
-                >
-                  <Wrench className="w-3 h-3" />
-                  المطور
-                </button>
-              )}
-            </div>
+            <h1 className="text-xl font-black tracking-tight">4R Store</h1>
             <p className="text-xs text-[var(--text-muted)]">إكسسوارات الموبايل وشحن الألعاب الفوري</p>
           </div>
         </div>
@@ -322,7 +296,11 @@ export const HomeStoreScreen: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setWarrantyModalProduct(filteredAccessories[0] ?? accessories[0] ?? null)}
+            onClick={() => {
+              const firstWarranty = filteredAccessories.find((p) => productHasOneYearWarranty(p)) ?? null;
+              setWarrantyModalProduct(firstWarranty);
+              setWarrantyModalOpen(true);
+            }}
             className="shrink-0 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 transition cursor-pointer"
           >
             تقديم طلب استبدال
@@ -568,15 +546,21 @@ export const HomeStoreScreen: React.FC = () => {
         onAddToCart={async (qty) => {
           if (detailProduct) await addAccessoryToCart(detailProduct, qty);
         }}
-        onRequestWarranty={() => setWarrantyModalProduct(detailProduct)}
+        onRequestWarranty={() => {
+          setWarrantyModalProduct(detailProduct);
+          setWarrantyModalOpen(true);
+        }}
       />
 
       <CreateWarrantyReplacementModal
-        open={Boolean(warrantyModalProduct)}
+        open={warrantyModalOpen}
         preselectedProduct={warrantyModalProduct}
         accessories={accessories}
         orders={orders}
-        onClose={() => setWarrantyModalProduct(null)}
+        onClose={() => {
+          setWarrantyModalOpen(false);
+          setWarrantyModalProduct(null);
+        }}
         onSubmit={submitWarrantyRequest}
       />
     </div>

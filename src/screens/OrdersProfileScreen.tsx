@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   BookmarkPlus,
   CheckCircle2,
@@ -12,7 +12,6 @@ import {
   ShieldCheck,
   Trash2,
   User,
-  Wrench,
   X,
   XCircle
 } from 'lucide-react';
@@ -24,6 +23,7 @@ import {
   paymentMethodDisplayLabel,
   StoreOrder
 } from '../types/store';
+import { useSecretAdminTrigger } from '../hooks/useSecretAdminTrigger';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import {
   OrderStatusChip,
@@ -62,23 +62,7 @@ export const OrdersProfileScreen: React.FC = () => {
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [ticketOrder, setTicketOrder] = useState<StoreOrder | null>(null);
   const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
-
-  const avatarTapCountRef = useRef(0);
-  const avatarLastTapRef = useRef(0);
-
-  const handleAvatarSecretTap = () => {
-    if (!isAdminUser) return;
-    const now = Date.now();
-    if (now - avatarLastTapRef.current > 1500) {
-      avatarTapCountRef.current = 0;
-    }
-    avatarLastTapRef.current = now;
-    avatarTapCountRef.current += 1;
-    if (avatarTapCountRef.current >= 5) {
-      avatarTapCountRef.current = 0;
-      openDeveloperStudio();
-    }
-  };
+  const avatarSecretTriggerProps = useSecretAdminTrigger(isAdminUser, openDeveloperStudio);
 
   if (!isSignedIn) {
     return (
@@ -115,15 +99,16 @@ export const OrdersProfileScreen: React.FC = () => {
       <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div
-            onClick={handleAvatarSecretTap}
+            {...avatarSecretTriggerProps}
             className={`w-14 h-14 rounded-2xl overflow-hidden bg-cyan-500/20 text-[var(--primary)] flex items-center justify-center shrink-0 border border-cyan-400/30 ${
-              isAdminUser ? 'cursor-pointer select-none' : ''
+              isAdminUser ? 'cursor-pointer select-none [-webkit-touch-callout:none]' : ''
             }`}
           >
             {currentUser?.photoURL ? (
               <img
                 src={currentUser.photoURL}
                 alt={currentUser.displayName || '4R User'}
+                draggable={false}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -140,16 +125,6 @@ export const OrdersProfileScreen: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <PWAInstallButton compact />
-          {isAdminUser && (
-            <button
-              type="button"
-              onClick={openDeveloperStudio}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/15 border border-indigo-400/40 text-indigo-400 text-xs font-extrabold hover:bg-indigo-500/25 cursor-pointer"
-            >
-              <Wrench className="w-4 h-4" />
-              استوديو المطور
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void handleSignOut()}
