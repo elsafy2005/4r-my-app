@@ -112,6 +112,7 @@ export const HomeStoreScreen: React.FC = () => {
           <img
             src={storeLogoSrc}
             alt="4R"
+            decoding="async"
             className="w-11 h-11 rounded-2xl object-cover border border-cyan-400/30 shadow-md"
           />
           <div>
@@ -227,6 +228,8 @@ export const HomeStoreScreen: React.FC = () => {
           <img
             src={heroBannerSrc}
             alt="متجر 4R"
+            decoding="async"
+            fetchPriority="high"
             className="w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-l from-[#0A101F]/95 via-[#0A101F]/70 to-transparent p-5 flex flex-col justify-between">
@@ -253,6 +256,8 @@ export const HomeStoreScreen: React.FC = () => {
             <img
               src={accessoriesBannerSrc}
               alt="إكسسوارات الموبايل"
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3 flex flex-col justify-end">
@@ -269,6 +274,8 @@ export const HomeStoreScreen: React.FC = () => {
             <img
               src={gamingBannerSrc}
               alt="شحن الألعاب"
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3 flex flex-col justify-end">
@@ -491,7 +498,7 @@ export const HomeStoreScreen: React.FC = () => {
                           e.stopPropagation();
                           void toggleFavorite(product.id);
                         }}
-                        className="absolute top-2 left-2 w-8 h-8 rounded-xl bg-black/55 backdrop-blur-sm flex items-center justify-center hover:bg-black/75 transition cursor-pointer"
+                        className="absolute top-2 left-2 w-8 h-8 rounded-xl bg-black/65 flex items-center justify-center hover:bg-black/80 transition cursor-pointer"
                         title="المفضلة"
                       >
                         <Heart

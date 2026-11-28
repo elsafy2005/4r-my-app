@@ -38,6 +38,7 @@ export const OrdersProfileScreen: React.FC = () => {
   const {
     currentUser,
     isSignedIn,
+    isSigningIn,
     isAdminUser,
     handleGoogleSignIn,
     handleSignOut,
@@ -95,11 +96,12 @@ export const OrdersProfileScreen: React.FC = () => {
           </div>
           <button
             type="button"
+            disabled={isSigningIn}
             onClick={() => void handleGoogleSignIn()}
-            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 transition cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 transition disabled:opacity-60 cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
-            تسجيل الدخول بحساب Google
+            {isSigningIn ? 'جاري فتح Google...' : 'تسجيل الدخول بحساب Google'}
           </button>
           <div className="flex justify-center">
             <PWAInstallButton />

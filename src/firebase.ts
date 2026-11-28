@@ -7,13 +7,34 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  Firestore,
   getDocFromServer,
-  getFirestore
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestore();
 export const auth = getAuth(app);
 auth.languageCode = 'ar';
 
@@ -90,8 +111,41 @@ export async function testConnection(): Promise<void> {
 
 void testConnection();
 
+let activeSignInPromise: Promise<void> | null = null;
+
 export async function signInWithGoogle(): Promise<void> {
-  await signInWithPopup(auth, googleProvider);
+  if (activeSignInPromise) {
+    return activeSignInPromise;
+  }
+  activeSignInPromise = (async () => {
+    await signInWithPopup(auth, googleProvider);
+  })().finally(() => {
+    activeSignInPromise = null;
+  });
+  return activeSignInPromise;
+}
+
+export function formatAuthErrorAr(error: unknown): string | null {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  const combined = `${code} ${msg}`.toLowerCase();
+
+  if (combined.includes('popup-closed-by-user') || combined.includes('cancelled-popup-request')) {
+    return null;
+  }
+  if (combined.includes('popup-blocked')) {
+    return 'المتصفح منع نافذة تسجيل الدخول — اسمح بالنوافذ المنبثقة ثم حاول مرة أخرى';
+  }
+  if (combined.includes('network-request-failed')) {
+    return 'الاتصال بالإنترنت بطيء أو منقطع، تأكد من الشبكة وحاول مرة أخرى';
+  }
+  if (combined.includes('unauthorized-domain')) {
+    return 'هذا النطاق غير مفعّل في إعدادات تسجيل الدخول على Firebase';
+  }
+  return 'تعذر تسجيل الدخول بحساب Google، حاول مرة أخرى';
 }
 
 export async function signOutUser(): Promise<void> {

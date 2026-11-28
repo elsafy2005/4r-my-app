@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { auth, redirectResultPromise, signInWithGoogle, signOutUser } from '../firebase';
+import { auth, formatAuthErrorAr, signInWithGoogle, signOutUser } from '../firebase';
 import { PromoRule, StoreConfig } from '../config/storeConfig';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../data/storeCatalog';
 import { storeRepository } from '../services/storeRepository';
@@ -41,6 +41,7 @@ interface StoreContextValue {
   currentUser: User | null;
   authReady: boolean;
   isSignedIn: boolean;
+  isSigningIn: boolean;
   isAdminUser: boolean;
   isDarkTheme: boolean;
   toggleTheme: () => void;
@@ -203,6 +204,7 @@ function loadSeenAnnouncements(): Set<string> {
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
     try {
@@ -289,67 +291,58 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     saveGuestCart(guestCartItems);
   }, [guestCartItems]);
 
-  // Auth listener & guest cart sync (مع انتظار نتيجة التوجيه على الموبايل أولاً)
+  // Auth listener & guest cart sync
   useEffect(() => {
-    let unsub: (() => void) | undefined;
-    let cancelled = false;
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setCurrentUser(user);
+      setAuthReady(true);
 
-    void redirectResultPromise.finally(() => {
-      if (cancelled) return;
-      unsub = onAuthStateChanged(auth, async (user) => {
-        setCurrentUser(user);
-        setAuthReady(true);
+      if (!user) {
+        setUserCartItems([]);
+        setOrders([]);
+        setSavedAccounts([]);
+        setFavoriteIds(new Set());
+        setTickets([]);
+        setWarrantyRequests([]);
+        setDeveloperAuthRecord(null);
+        setIsDeveloperUnlocked(false);
+        setDeveloperStudioOpen(false);
+        setAdminOrders([]);
+        setAdminTickets([]);
+        setAdminWarrantyRequests([]);
+        return;
+      }
 
-        if (!user) {
-          setUserCartItems([]);
-          setOrders([]);
-          setSavedAccounts([]);
-          setFavoriteIds(new Set());
-          setTickets([]);
-          setWarrantyRequests([]);
-          setDeveloperAuthRecord(null);
-          setIsDeveloperUnlocked(false);
-          setDeveloperStudioOpen(false);
-          setAdminOrders([]);
-          setAdminTickets([]);
-          setAdminWarrantyRequests([]);
-          return;
-        }
-
-        // Migrate guest cart in background without blocking UI
-        const pendingGuest = loadGuestCart();
-        if (pendingGuest.length > 0) {
-          void (async () => {
-            try {
-              for (const g of pendingGuest) {
-                await storeRepository.addOrIncrementCartItem({
-                  uid: user.uid,
-                  productId: g.productId,
-                  title: g.title,
-                  itemType:
-                    g.itemType === CartItemType.TOPUP ? CartItemType.TOPUP : CartItemType.ACCESSORY,
-                  unitPrice: g.unitPrice,
-                  quantityDelta: g.quantity,
-                  packageLabel: g.packageLabel,
-                  playerId: g.playerId,
-                  serverZone: g.serverZone
-                });
-              }
-              setGuestCartItems([]);
-              saveGuestCart([]);
-              showMessage('تم نقل عناصر السلة إلى حسابك بنجاح');
-            } catch {
-              // ignore silent sync error
+      // Migrate guest cart in background without blocking UI
+      const pendingGuest = loadGuestCart();
+      if (pendingGuest.length > 0) {
+        void (async () => {
+          try {
+            for (const g of pendingGuest) {
+              await storeRepository.addOrIncrementCartItem({
+                uid: user.uid,
+                productId: g.productId,
+                title: g.title,
+                itemType:
+                  g.itemType === CartItemType.TOPUP ? CartItemType.TOPUP : CartItemType.ACCESSORY,
+                unitPrice: g.unitPrice,
+                quantityDelta: g.quantity,
+                packageLabel: g.packageLabel,
+                playerId: g.playerId,
+                serverZone: g.serverZone
+              });
             }
-          })();
-        }
-      });
+            setGuestCartItems([]);
+            saveGuestCart([]);
+            showMessage('تم نقل عناصر السلة إلى حسابك بنجاح');
+          } catch {
+            // ignore silent sync error
+          }
+        })();
+      }
     });
 
-    return () => {
-      cancelled = true;
-      if (unsub) unsub();
-    };
+    return () => unsub();
   }, [showMessage]);
 
   // Public listeners
@@ -755,17 +748,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const handleGoogleSignIn = useCallback(async () => {
+    if (isSigningIn) return;
+    setIsSigningIn(true);
     try {
       await signInWithGoogle();
       setGuestSignInReason(null);
       showMessage('أهلاً بك في متجر 4R!');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        showMessage('تعذر تسجيل الدخول بحساب Google، حاول مرة أخرى');
+      const friendly = formatAuthErrorAr(err);
+      if (friendly) {
+        showMessage(friendly);
       }
+    } finally {
+      setIsSigningIn(false);
     }
-  }, [showMessage]);
+  }, [isSigningIn, showMessage]);
 
   const handleSignOut = useCallback(async () => {
     await signOutUser();
@@ -1280,93 +1277,179 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Also check if order confirmation from ticket dialog exists
   void OrderStatus;
 
-  const value: StoreContextValue = {
-    currentUser,
-    authReady,
-    isSignedIn,
-    isAdminUser,
-    isDarkTheme,
-    toggleTheme,
-    activeTab,
-    setActiveTab,
-    selectedCategoryKey,
-    setSelectedCategoryKey,
-    searchQuery,
-    setSearchQuery,
-    selectedGameId,
-    setSelectedGameId,
-    developerStudioOpen,
-    openDeveloperStudio,
-    closeDeveloperStudio,
-    announcementsSheetOpen,
-    setAnnouncementsSheetOpen,
-    guestSignInReason,
-    promptGuestSignIn,
-    dismissGuestSignIn,
-    storeSettings,
-    remoteCatalogItems,
-    storePromos,
-    storeAnnouncements,
-    activeAnnouncements,
-    unreadAnnouncementsCount,
-    markAllAnnouncementsSeen,
-    accessories,
-    filteredAccessories,
-    games,
-    flashOffers,
-    uiSlots,
-    availablePromoRules,
-    cartItems,
-    cartTotalUnits,
-    cartSubtotal,
-    appliedPromoCode,
-    appliedPromoRule,
-    promoDiscount,
-    shippingFee,
-    cartTotal,
-    cartHasPhysicalItems,
-    cartHasTopUpItems,
-    orders,
-    savedAccounts,
-    favoriteIds,
-    favoriteProducts,
-    tickets,
-    warrantyRequests,
-    developerAuthRecord,
-    isDeveloperUnlocked,
-    adminOrders,
-    adminTickets,
-    adminWarrantyRequests,
-    activeTicketForChat,
-    activeTicketIsAdminMode,
-    activeTicketMessages,
-    openTicketChat,
-    closeTicketChat,
-    snackbarMessage,
-    showMessage,
-    clearMessage,
-    handleGoogleSignIn,
-    handleSignOut,
-    addAccessoryToCart,
-    addFlashOfferToCart,
-    addTopUpToCart,
-    updateCartQty,
-    removeCartItem,
-    applyPromoCode,
-    clearPromoCode,
-    toggleFavorite,
-    saveGameAccount,
-    deleteGameAccount,
-    submitOrder,
-    cancelCustomerOrder,
-    createOrderTicket,
-    sendChatMessage,
-    updateTicketStatus,
-    submitWarrantyRequest,
-    unlockDeveloperStudio,
-    setupOrChangeDeveloperAuth,
-    lockDeveloperStudio
-  };
+  const value = useMemo<StoreContextValue>(
+    () => ({
+      currentUser,
+      authReady,
+      isSignedIn,
+      isSigningIn,
+      isAdminUser,
+      isDarkTheme,
+      toggleTheme,
+      activeTab,
+      setActiveTab,
+      selectedCategoryKey,
+      setSelectedCategoryKey,
+      searchQuery,
+      setSearchQuery,
+      selectedGameId,
+      setSelectedGameId,
+      developerStudioOpen,
+      openDeveloperStudio,
+      closeDeveloperStudio,
+      announcementsSheetOpen,
+      setAnnouncementsSheetOpen,
+      guestSignInReason,
+      promptGuestSignIn,
+      dismissGuestSignIn,
+      storeSettings,
+      remoteCatalogItems,
+      storePromos,
+      storeAnnouncements,
+      activeAnnouncements,
+      unreadAnnouncementsCount,
+      markAllAnnouncementsSeen,
+      accessories,
+      filteredAccessories,
+      games,
+      flashOffers,
+      uiSlots,
+      availablePromoRules,
+      cartItems,
+      cartTotalUnits,
+      cartSubtotal,
+      appliedPromoCode,
+      appliedPromoRule,
+      promoDiscount,
+      shippingFee,
+      cartTotal,
+      cartHasPhysicalItems,
+      cartHasTopUpItems,
+      orders,
+      savedAccounts,
+      favoriteIds,
+      favoriteProducts,
+      tickets,
+      warrantyRequests,
+      developerAuthRecord,
+      isDeveloperUnlocked,
+      adminOrders,
+      adminTickets,
+      adminWarrantyRequests,
+      activeTicketForChat,
+      activeTicketIsAdminMode,
+      activeTicketMessages,
+      openTicketChat,
+      closeTicketChat,
+      snackbarMessage,
+      showMessage,
+      clearMessage,
+      handleGoogleSignIn,
+      handleSignOut,
+      addAccessoryToCart,
+      addFlashOfferToCart,
+      addTopUpToCart,
+      updateCartQty,
+      removeCartItem,
+      applyPromoCode,
+      clearPromoCode,
+      toggleFavorite,
+      saveGameAccount,
+      deleteGameAccount,
+      submitOrder,
+      cancelCustomerOrder,
+      createOrderTicket,
+      sendChatMessage,
+      updateTicketStatus,
+      submitWarrantyRequest,
+      unlockDeveloperStudio,
+      setupOrChangeDeveloperAuth,
+      lockDeveloperStudio
+    }),
+    [
+      currentUser,
+      authReady,
+      isSignedIn,
+      isSigningIn,
+      isAdminUser,
+      isDarkTheme,
+      toggleTheme,
+      activeTab,
+      selectedCategoryKey,
+      searchQuery,
+      selectedGameId,
+      developerStudioOpen,
+      openDeveloperStudio,
+      closeDeveloperStudio,
+      announcementsSheetOpen,
+      guestSignInReason,
+      promptGuestSignIn,
+      dismissGuestSignIn,
+      storeSettings,
+      remoteCatalogItems,
+      storePromos,
+      storeAnnouncements,
+      activeAnnouncements,
+      unreadAnnouncementsCount,
+      markAllAnnouncementsSeen,
+      accessories,
+      filteredAccessories,
+      games,
+      flashOffers,
+      uiSlots,
+      availablePromoRules,
+      cartItems,
+      cartTotalUnits,
+      cartSubtotal,
+      appliedPromoCode,
+      appliedPromoRule,
+      promoDiscount,
+      shippingFee,
+      cartTotal,
+      cartHasPhysicalItems,
+      cartHasTopUpItems,
+      orders,
+      savedAccounts,
+      favoriteIds,
+      favoriteProducts,
+      tickets,
+      warrantyRequests,
+      developerAuthRecord,
+      isDeveloperUnlocked,
+      adminOrders,
+      adminTickets,
+      adminWarrantyRequests,
+      activeTicketForChat,
+      activeTicketIsAdminMode,
+      activeTicketMessages,
+      openTicketChat,
+      closeTicketChat,
+      snackbarMessage,
+      showMessage,
+      clearMessage,
+      handleGoogleSignIn,
+      handleSignOut,
+      addAccessoryToCart,
+      addFlashOfferToCart,
+      addTopUpToCart,
+      updateCartQty,
+      removeCartItem,
+      applyPromoCode,
+      clearPromoCode,
+      toggleFavorite,
+      saveGameAccount,
+      deleteGameAccount,
+      submitOrder,
+      cancelCustomerOrder,
+      createOrderTicket,
+      sendChatMessage,
+      updateTicketStatus,
+      submitWarrantyRequest,
+      unlockDeveloperStudio,
+      setupOrChangeDeveloperAuth,
+      lockDeveloperStudio
+    ]
+  );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 };

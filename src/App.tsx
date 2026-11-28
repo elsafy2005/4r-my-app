@@ -1,23 +1,46 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Gamepad2, ShoppingCart, Store, User } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { StoreAnnouncementsModal } from './components/StoreAnnouncementsModal';
 import {
   GuestSignInPromptModal,
   OfflineReconnectingBanner,
   StoreToast
 } from './components/StoreUiComponents';
-import { TicketChatModal } from './components/TicketModals';
 import { MainTab, StoreProvider, useStore } from './context/StoreContext';
 import { STORE_ASSET_IMAGES } from './data/storeCatalog';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { CartCheckoutScreen } from './screens/CartCheckoutScreen';
-import { DeveloperStudioScreen } from './screens/developer/DeveloperStudioScreen';
-import { GameTopUpScreen } from './screens/GameTopUpScreen';
 import { HomeStoreScreen } from './screens/HomeStoreScreen';
-import { OrdersProfileScreen } from './screens/OrdersProfileScreen';
 import { storeRepository } from './services/storeRepository';
 import { OrderStatus, StoreUiSlots } from './types/store';
+
+const GameTopUpScreen = lazy(() =>
+  import('./screens/GameTopUpScreen').then((m) => ({ default: m.GameTopUpScreen }))
+);
+const CartCheckoutScreen = lazy(() =>
+  import('./screens/CartCheckoutScreen').then((m) => ({ default: m.CartCheckoutScreen }))
+);
+const OrdersProfileScreen = lazy(() =>
+  import('./screens/OrdersProfileScreen').then((m) => ({ default: m.OrdersProfileScreen }))
+);
+const DeveloperStudioScreen = lazy(() =>
+  import('./screens/developer/DeveloperStudioScreen').then((m) => ({
+    default: m.DeveloperStudioScreen
+  }))
+);
+const StoreAnnouncementsModal = lazy(() =>
+  import('./components/StoreAnnouncementsModal').then((m) => ({
+    default: m.StoreAnnouncementsModal
+  }))
+);
+const TicketChatModal = lazy(() =>
+  import('./components/TicketModals').then((m) => ({ default: m.TicketChatModal }))
+);
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="py-16 flex items-center justify-center">
+    <div className="w-8 h-8 rounded-full border-2 border-[var(--primary)] border-t-transparent animate-spin" />
+  </div>
+);
 
 const AppShell: React.FC = () => {
   const { isOnline, recheckOnline } = useOnlineStatus();
@@ -43,7 +66,9 @@ const AppShell: React.FC = () => {
     snackbarMessage,
     clearMessage,
     uiSlots,
-    showMessage
+    showMessage,
+    developerStudioOpen,
+    isAdminUser
   } = useStore();
 
   const navItems: Array<{
@@ -58,7 +83,18 @@ const AppShell: React.FC = () => {
     { id: 'orders', label: 'طلباتي', icon: User }
   ];
 
-  const storeLogoSrc = uiSlots[StoreUiSlots.STORE_LOGO]?.imageData || STORE_ASSET_IMAGES.appLogo;
+  const customStoreLogo = uiSlots[StoreUiSlots.STORE_LOGO]?.imageData;
+  const storeLogoSrc = customStoreLogo || STORE_ASSET_IMAGES.appLogo;
+
+  React.useEffect(() => {
+    const iconLinks = document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="apple-touch-icon"]');
+    iconLinks.forEach((link) => {
+      if (!link.dataset.defaultHref) {
+        link.dataset.defaultHref = link.getAttribute('href') || '';
+      }
+      link.href = customStoreLogo || link.dataset.defaultHref;
+    });
+  }, [customStoreLogo]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-app)] text-[var(--text-main)]">
@@ -113,10 +149,12 @@ const AppShell: React.FC = () => {
 
         {/* Main Screen Content */}
         <main className="flex-1 min-w-0 px-4 sm:px-6 pt-safe pt-4 pb-24 md:pb-8">
-          {activeTab === 'store' && <HomeStoreScreen />}
-          {activeTab === 'topup' && <GameTopUpScreen />}
-          {activeTab === 'cart' && <CartCheckoutScreen />}
-          {activeTab === 'orders' && <OrdersProfileScreen />}
+          <Suspense fallback={<TabLoadingFallback />}>
+            {activeTab === 'store' && <HomeStoreScreen />}
+            {activeTab === 'topup' && <GameTopUpScreen />}
+            {activeTab === 'cart' && <CartCheckoutScreen />}
+            {activeTab === 'orders' && <OrdersProfileScreen />}
+          </Suspense>
         </main>
       </div>
 
@@ -154,42 +192,50 @@ const AppShell: React.FC = () => {
       </nav>
 
       {/* Global Sheets & Modals */}
-      <StoreAnnouncementsModal
-        open={announcementsSheetOpen}
-        announcements={activeAnnouncements}
-        onClose={() => setAnnouncementsSheetOpen(false)}
-        onMarkAllSeen={markAllAnnouncementsSeen}
-        onApplyPromo={(code) => {
-          applyPromoCode(code);
-          setActiveTab('cart');
-        }}
-        onNavigateGame={(gameId) => {
-          setSelectedGameId(gameId);
-          setActiveTab('topup');
-        }}
-      />
+      {announcementsSheetOpen && (
+        <Suspense fallback={null}>
+          <StoreAnnouncementsModal
+            open={announcementsSheetOpen}
+            announcements={activeAnnouncements}
+            onClose={() => setAnnouncementsSheetOpen(false)}
+            onMarkAllSeen={markAllAnnouncementsSeen}
+            onApplyPromo={(code) => {
+              applyPromoCode(code);
+              setActiveTab('cart');
+            }}
+            onNavigateGame={(gameId) => {
+              setSelectedGameId(gameId);
+              setActiveTab('topup');
+            }}
+          />
+        </Suspense>
+      )}
 
-      <TicketChatModal
-        ticket={activeTicketForChat}
-        messages={activeTicketMessages}
-        isAdminMode={activeTicketIsAdminMode}
-        onClose={closeTicketChat}
-        onSendMessage={sendChatMessage}
-        onToggleStatus={updateTicketStatus}
-        onConfirmOrderPaymentAdmin={
-          activeTicketIsAdminMode
-            ? async (t) => {
-                await storeRepository.updateOrderStatusAdmin(
-                  t.userId,
-                  t.orderId,
-                  OrderStatus.PROCESSING,
-                  true
-                );
-                showMessage(`تم تأكيد دفع الطلب ${t.orderNumber}`);
-              }
-            : undefined
-        }
-      />
+      {activeTicketForChat && (
+        <Suspense fallback={null}>
+          <TicketChatModal
+            ticket={activeTicketForChat}
+            messages={activeTicketMessages}
+            isAdminMode={activeTicketIsAdminMode}
+            onClose={closeTicketChat}
+            onSendMessage={sendChatMessage}
+            onToggleStatus={updateTicketStatus}
+            onConfirmOrderPaymentAdmin={
+              activeTicketIsAdminMode
+                ? async (t) => {
+                    await storeRepository.updateOrderStatusAdmin(
+                      t.userId,
+                      t.orderId,
+                      OrderStatus.PROCESSING,
+                      true
+                    );
+                    showMessage(`تم تأكيد دفع الطلب ${t.orderNumber}`);
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      )}
 
       <GuestSignInPromptModal
         reasonMessage={guestSignInReason}
@@ -197,7 +243,11 @@ const AppShell: React.FC = () => {
         onSignIn={handleGoogleSignIn}
       />
 
-      <DeveloperStudioScreen />
+      {developerStudioOpen && isAdminUser && (
+        <Suspense fallback={null}>
+          <DeveloperStudioScreen />
+        </Suspense>
+      )}
 
       <StoreToast message={snackbarMessage} onClose={clearMessage} />
     </div>
