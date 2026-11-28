@@ -401,6 +401,8 @@ export interface RemoteCatalogItem {
   updatedAt?: Timestamp | null;
 }
 
+export const DELETED_PROMO_MARKER = '__DELETED__';
+
 export interface StorePromoCode {
   id: string;
   code: string;

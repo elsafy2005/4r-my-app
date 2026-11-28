@@ -34,6 +34,7 @@ import type {
 import { useStore } from '../../context/StoreContext';
 import { storeRepository } from '../../services/storeRepository';
 import {
+  DELETED_PROMO_MARKER,
   labelForCategoryKey,
   LiveStoreSettings,
   OrderStatus,
@@ -416,13 +417,15 @@ export const DeveloperStudioScreen: React.FC = () => {
                   }}
                   onSavePromo={async (id, promo) => {
                     await storeRepository.savePromoCode(id, promo);
-                    showMessage('تم حفظ البرومو كود');
+                    showMessage(
+                      promo.descriptionAr === DELETED_PROMO_MARKER
+                        ? 'تم حذف البرومو كود'
+                        : 'تم حفظ البرومو كود'
+                    );
                   }}
                   onDeletePromo={async (id) => {
-                    await runAdminAction(async () => {
-                      await storeRepository.deletePromoCode(id);
-                      showMessage('تم حذف البرومو كود');
-                    }, 'تعذر حذف البرومو كود');
+                    await storeRepository.deletePromoCode(id);
+                    showMessage('تم حذف البرومو كود');
                   }}
                   onSaveAnnouncement={async (id, ann, isEdit) => {
                     await storeRepository.saveAnnouncement(id, ann, isEdit);

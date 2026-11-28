@@ -15,6 +15,7 @@ import {
   CartItem,
   CartItemType,
   DEFAULT_LIVE_STORE_SETTINGS,
+  DELETED_PROMO_MARKER,
   DeveloperAuthRecord,
   FlashOfferDeal,
   GameTopUpTitle,
@@ -754,12 +755,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const availablePromoRules = useMemo<PromoRule[]>(() => {
     const map = new Map<string, PromoRule>();
     StoreConfig.PROMO_RULES.forEach((r) => map.set(r.code.toUpperCase(), r));
-    storePromos
-      .filter((p) => p.active)
-      .forEach((p) => {
+    storePromos.forEach((p) => {
+      const codeKey = p.code.trim().toUpperCase();
+      if (!p.active || p.descriptionAr === DELETED_PROMO_MARKER) {
+        map.delete(codeKey);
+      } else {
         const rule = promoCodeToRule(p);
         map.set(rule.code, rule);
-      });
+      }
+    });
     return Array.from(map.values());
   }, [storePromos]);
 

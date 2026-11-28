@@ -748,7 +748,9 @@ export const PromoCodeEditorModal: React.FC<{
       setErrorMsg('أدخل قيمة خصم صحيحة (النسبة حتى 95%)');
       return;
     }
-    const promoId = existing?.id || cleanCode;
+    const safeCodeId = /^[a-zA-Z0-9_-]+$/.test(cleanCode) ? cleanCode : `promo_${Date.now()}`;
+    const promoId =
+      existing?.id && /^[a-zA-Z0-9_-]+$/.test(existing.id) ? existing.id : safeCodeId;
     setSaving(true);
     setErrorMsg(null);
     try {

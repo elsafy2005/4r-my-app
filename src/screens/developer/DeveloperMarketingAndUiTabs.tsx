@@ -28,6 +28,7 @@ import {
   allStoreFilterEntries,
   ANNOUNCEMENT_KIND_LABELS,
   announcementKindFromKey,
+  DELETED_PROMO_MARKER,
   GameTopUpTitle,
   LiveStoreSettings,
   OrderStatus,
@@ -84,17 +85,29 @@ export const DeveloperMarketingTab: React.FC<{
   const [editingAnn, setEditingAnn] = useState<StoreAnnouncement | null>(null);
   const [annModalOpen, setAnnModalOpen] = useState(false);
 
+  const [busyPromoId, setBusyPromoId] = useState<string | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+
   const flashOfferItems = useMemo(
     () => remoteCatalogItems.filter((i) => i.itemKind === 'flash_offer'),
     [remoteCatalogItems]
   );
 
-  const mergedPromos = useMemo<Array<StorePromoCode & { isBuiltInDefault?: boolean }>>(() => {
-    const map = new Map<string, StorePromoCode & { isBuiltInDefault?: boolean }>();
+  const builtInPromoCodesSet = useMemo(
+    () => new Set(StoreConfig.PROMO_RULES.map((r) => r.code.toUpperCase())),
+    []
+  );
+
+  const { mergedPromos, deletedBuiltInPromoIds } = useMemo(() => {
+    const map = new Map<
+      string,
+      StorePromoCode & { isBuiltInRule: boolean; remoteDocId: string | null }
+    >();
     StoreConfig.PROMO_RULES.forEach((rule) => {
-      map.set(rule.code.toUpperCase(), {
-        id: rule.code.toUpperCase(),
-        code: rule.code.toUpperCase(),
+      const codeKey = rule.code.toUpperCase();
+      map.set(codeKey, {
+        id: codeKey,
+        code: codeKey,
         discountType: rule.fixedDiscountEgp > 0 ? 'fixed' : 'percent',
         discountValue:
           rule.fixedDiscountEgp > 0
@@ -104,14 +117,32 @@ export const DeveloperMarketingTab: React.FC<{
         maxDiscountEgp: rule.maxDiscountEgp,
         descriptionAr: rule.descriptionAr,
         active: true,
-        isBuiltInDefault: true
+        isBuiltInRule: true,
+        remoteDocId: null
       });
     });
+
+    const deletedIds: string[] = [];
     promos.forEach((p) => {
-      map.set(p.code.toUpperCase(), { ...p, isBuiltInDefault: false });
+      const codeKey = p.code.trim().toUpperCase();
+      const isDeletedTombstone = !p.active && p.descriptionAr === DELETED_PROMO_MARKER;
+      if (isDeletedTombstone) {
+        map.delete(codeKey);
+        deletedIds.push(p.id);
+      } else {
+        map.set(codeKey, {
+          ...p,
+          isBuiltInRule: builtInPromoCodesSet.has(codeKey),
+          remoteDocId: p.id
+        });
+      }
     });
-    return Array.from(map.values());
-  }, [promos]);
+
+    return {
+      mergedPromos: Array.from(map.values()),
+      deletedBuiltInPromoIds: deletedIds
+    };
+  }, [promos, builtInPromoCodesSet]);
 
   const confirmedOrders = useMemo(
     () =>
@@ -241,72 +272,161 @@ export const DeveloperMarketingTab: React.FC<{
 
       {/* Promo Codes */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Tag className="w-4 h-4 text-[var(--primary)]" />
             <h3 className="text-sm font-extrabold">أكواد الخصم ({mergedPromos.length})</h3>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingPromo(null);
-              setPromoModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            إضافة كود
-          </button>
+          <div className="flex items-center gap-2">
+            {deletedBuiltInPromoIds.length > 0 && (
+              <button
+                type="button"
+                disabled={busyPromoId === '__restore__'}
+                onClick={async () => {
+                  setBusyPromoId('__restore__');
+                  setPromoError(null);
+                  try {
+                    await Promise.all(deletedBuiltInPromoIds.map((id) => onDeletePromo(id)));
+                  } catch {
+                    setPromoError('تعذر استعادة الأكواد الأساسية — تحقق من الصلاحيات.');
+                  } finally {
+                    setBusyPromoId(null);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-[11px] font-bold hover:border-[var(--primary)] cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                استعادة الافتراضي
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPromo(null);
+                setPromoModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              إضافة كود
+            </button>
+          </div>
         </div>
 
-        <div className="space-y-2">
-          {mergedPromos.map((p) => (
-            <div
-              key={p.id}
-              className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-black text-amber-400">{p.code}</span>
-                  <span className="text-[11px] font-bold text-[var(--text-muted)]">
-                    · {p.active ? 'مفعّل' : 'متوقف'}
-                    {p.isBuiltInDefault ? ' · أساسي' : ''}
-                  </span>
+        {promoError && (
+          <div className="rounded-xl bg-rose-500/15 border border-rose-500/35 px-3 py-2 text-xs font-bold text-rose-400">
+            {promoError}
+          </div>
+        )}
+
+        {mergedPromos.length === 0 ? (
+          <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-5 text-center text-xs text-[var(--text-muted)]">
+            لا توجد أكواد خصم حالياً — اضغط «إضافة كود» لإنشاء كود جديد.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {mergedPromos.map((p) => {
+              const isBusy = busyPromoId === p.id;
+              return (
+                <div
+                  key={p.id}
+                  className={`rounded-2xl bg-[var(--bg-card)] border p-3.5 flex items-center justify-between gap-3 ${
+                    p.active ? 'border-[var(--border-color)]' : 'border-rose-500/30 opacity-75'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-black text-amber-400">{p.code}</span>
+                      <span className="text-[11px] font-bold text-[var(--text-muted)]">
+                        · {p.active ? 'مفعّل' : 'متوقف'}
+                        {p.isBuiltInRule ? ' · أساسي' : ''}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">{p.descriptionAr}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setBusyPromoId(p.id);
+                        setPromoError(null);
+                        try {
+                          await onSavePromo(p.id, { ...p, active: !p.active });
+                        } catch {
+                          setPromoError('تعذر تحديث حالة كود الخصم — تحقق من الصلاحيات.');
+                        } finally {
+                          setBusyPromoId(null);
+                        }
+                      }}
+                      title={p.active ? 'إيقاف الكود' : 'تفعيل الكود'}
+                      className="p-2 rounded-xl bg-[var(--bg-surface)] cursor-pointer disabled:opacity-50"
+                    >
+                      {p.active ? (
+                        <Eye className="w-4 h-4 text-emerald-400" />
+                      ) : (
+                        <EyeOff className="w-4 h-4 text-rose-400" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setEditingPromo(p);
+                        setPromoModalOpen(true);
+                      }}
+                      className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer disabled:opacity-50"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      title="حذف كود الخصم"
+                      onClick={async () => {
+                        setBusyPromoId(p.id);
+                        setPromoError(null);
+                        try {
+                          if (p.isBuiltInRule) {
+                            const codeKey = p.code.trim().toUpperCase();
+                            const safeVal =
+                              p.discountType === 'percent'
+                                ? Math.min(95, Math.max(1, p.discountValue || 10))
+                                : Math.max(1, p.discountValue || 10);
+                            await onSavePromo(codeKey, {
+                              id: codeKey,
+                              code: codeKey,
+                              discountType: p.discountType,
+                              discountValue: safeVal,
+                              minOrderEgp: Math.max(0, p.minOrderEgp),
+                              maxDiscountEgp: Math.max(0, p.maxDiscountEgp),
+                              descriptionAr: DELETED_PROMO_MARKER,
+                              active: false
+                            });
+                            if (p.remoteDocId && p.remoteDocId !== codeKey) {
+                              await onDeletePromo(p.remoteDocId);
+                            }
+                          } else {
+                            await onDeletePromo(p.id);
+                          }
+                        } catch {
+                          setPromoError(
+                            'تعذر حذف كود الخصم — تأكد من تسجيل الدخول بحساب المالك وصلاحيات Firestore.'
+                          );
+                        } finally {
+                          setBusyPromoId(null);
+                        }
+                      }}
+                      className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[11px] text-[var(--text-muted)] truncate">{p.descriptionAr}</p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void onSavePromo(p.id, { ...p, active: !p.active })}
-                  title={p.active ? 'إيقاف الكود' : 'تفعيل الكود'}
-                  className="p-2 rounded-xl bg-[var(--bg-surface)] cursor-pointer"
-                >
-                  {p.active ? <Eye className="w-4 h-4 text-emerald-400" /> : <EyeOff className="w-4 h-4 text-rose-400" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingPromo(p);
-                    setPromoModalOpen(true);
-                  }}
-                  className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
-                >
-                  <Edit3 className="w-4 h-4" />
-                </button>
-                {!p.isBuiltInDefault && (
-                  <button
-                    type="button"
-                    onClick={() => void onDeletePromo(p.id)}
-                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Announcements */}
