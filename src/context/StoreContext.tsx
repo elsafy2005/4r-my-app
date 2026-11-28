@@ -1,6 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { auth, signInWithGoogle, signOutUser } from '../firebase';
+import {
+  auth,
+  completeGoogleRedirectSignIn,
+  formatAuthErrorAr,
+  signInWithGoogle,
+  signOutUser
+} from '../firebase';
 import { PromoRule, StoreConfig } from '../config/storeConfig';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../data/storeCatalog';
 import { storeRepository } from '../services/storeRepository';
@@ -291,6 +297,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Auth listener & guest cart sync
   useEffect(() => {
+    void completeGoogleRedirectSignIn().then((cred) => {
+      if (cred?.user) {
+        setGuestSignInReason(null);
+        showMessage('أهلاً بك في متجر 4R!');
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       setAuthReady(true);
@@ -747,9 +760,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setGuestSignInReason(null);
       showMessage('أهلاً بك في متجر 4R!');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        showMessage('تعذر تسجيل الدخول بحساب Google، حاول مرة أخرى');
+      const { shouldIgnore, message } = formatAuthErrorAr(err);
+      if (!shouldIgnore) {
+        showMessage(message);
       }
     }
   }, [showMessage]);

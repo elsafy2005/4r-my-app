@@ -220,9 +220,13 @@ export const GuestSignInPromptModal: React.FC<{
           type="button"
           disabled={busy}
           onClick={async () => {
+            const p = onSignIn();
             setBusy(true);
-            await onSignIn();
-            setBusy(false);
+            try {
+              await p;
+            } finally {
+              setBusy(false);
+            }
           }}
           className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 transition disabled:opacity-60 cursor-pointer"
         >
@@ -248,7 +252,7 @@ export const StoreToast: React.FC<{ message: string | null; onClose: () => void 
 }) => {
   if (!message) return null;
   return (
-    <div className="fixed bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-2rem)]">
+    <div className="fixed bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-md w-[calc(100%-2rem)]">
       <div className="flex items-center justify-between gap-3 rounded-2xl bg-slate-900/95 dark:bg-slate-800/95 border border-cyan-500/40 text-white px-4 py-3 shadow-2xl backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
           <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
