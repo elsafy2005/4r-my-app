@@ -352,8 +352,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return unsub;
   }, [showMessage]);
 
-  // Public listeners
+  // Public listeners (re-attach when auth changes in case rules require sign-in for list queries)
   useEffect(() => {
+    if (!authReady) return;
     const unsubSettings = storeRepository.observeStoreSettings(setStoreSettings);
     const unsubCatalog = storeRepository.observeRemoteCatalog(setRemoteCatalogItems);
     const unsubPromos = storeRepository.observeStorePromos(setStorePromos);
@@ -364,7 +365,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unsubPromos();
       unsubAnns();
     };
-  }, []);
+  }, [authReady, currentUser]);
 
   // User-scoped listeners
   useEffect(() => {

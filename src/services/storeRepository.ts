@@ -16,7 +16,7 @@ import {
   where,
   writeBatch
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, isPermissionDeniedError, OperationType } from '../firebase';
 import {
   CartItem,
   CartItemType,
@@ -81,7 +81,10 @@ export const storeRepository = {
           updatedAt: d.updatedAt as Timestamp | undefined
         });
       },
-      (err) => handleFirestoreError(err, OperationType.GET, path)
+      (err) => {
+        if (!auth.currentUser && isPermissionDeniedError(err)) return;
+        handleFirestoreError(err, OperationType.GET, path);
+      }
     );
   },
 
@@ -119,7 +122,10 @@ export const storeRepository = {
         });
         onData(items);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => {
+        if (!auth.currentUser && isPermissionDeniedError(err)) return;
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
     );
   },
 
@@ -144,7 +150,10 @@ export const storeRepository = {
         });
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => {
+        if (!auth.currentUser && isPermissionDeniedError(err)) return;
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
     );
   },
 
@@ -177,7 +186,10 @@ export const storeRepository = {
         });
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => {
+        if (!auth.currentUser && isPermissionDeniedError(err)) return;
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
     );
   },
 

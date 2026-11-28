@@ -1,12 +1,12 @@
 {
-  "projectId": "elsafy-store",
-  "appId": "1:517856691965:web:f87cd0ae6b54a1cd8d2094",
-  "apiKey": "AIzaSyAjbZqv82Qu-GQR7wLK9mJKq8lqGvwbbyg",
-  "authDomain": "elsafy-store.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-4rmyapp-dfb615a7-2761-4449-986d-e4f33acbfcad",
-  "storageBucket": "elsafy-store.firebasestorage.app",
-  "messagingSenderId": "517856691965",
+  "projectId": "gen-lang-client-0144668177",
+  "appId": "1:853863143561:web:8405aae9a8fde3e907ce58",
+  "apiKey": "AIzaSyCAhak1RxkQTTLNyCI8qyfdL5ZeGkkqQGo",
+  "authDomain": "gen-lang-client-0144668177.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-android-51c66fd1-37bd-474f-b3d7-c25ef6f2f914",
+  "storageBucket": "gen-lang-client-0144668177.firebasestorage.app",
+  "messagingSenderId": "853863143561",
   "measurementId": "",
-  "oAuthClientId": "517856691965-b19jd00pnc3c6kvfu8eehu3bkc7vj8n8.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }
