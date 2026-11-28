@@ -1,0 +1,524 @@
+{
+  "entities": {
+    "CartItem": {
+      "title": "CartItem",
+      "description": "An accessory or game top-up package placed in a user's shopping cart.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "productId": {
+          "type": "string",
+          "description": "Catalog product or top-up game package identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the item or top-up package."
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["accessory", "topup"],
+          "description": "Whether the cart item is a physical mobile accessory or a digital game top-up."
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "Unit price in EGP."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Quantity between 1 and 20."
+        },
+        "packageLabel": {
+          "type": "string",
+          "description": "Optional top-up package label (e.g., 660 UC)."
+        },
+        "playerId": {
+          "type": "string",
+          "description": "Optional target player ID for game top-ups."
+        },
+        "serverZone": {
+          "type": "string",
+          "description": "Optional game server or zone ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "productId",
+        "title",
+        "itemType",
+        "unitPrice",
+        "quantity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "A submitted 4R store order with Vodafone Cash, InstaPay, or COD details.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "orderNumber": {
+          "type": "string",
+          "description": "Human-readable order tracking code."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["awaiting_payment_review", "pending", "processing", "completed", "cancelled"],
+          "description": "Current payment verification and fulfillment status."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["vodafone_cash", "instapay", "cash"],
+          "description": "Selected payment method."
+        },
+        "itemsSummary": {
+          "type": "string",
+          "description": "Formatted summary of ordered items."
+        },
+        "itemsCount": {
+          "type": "integer",
+          "description": "Total item units in the order."
+        },
+        "subtotal": {
+          "type": "number",
+          "description": "Subtotal before discounts and shipping."
+        },
+        "discount": {
+          "type": "number",
+          "description": "Promo code discount amount."
+        },
+        "shippingFee": {
+          "type": "number",
+          "description": "Shipping fee for physical accessories."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Final order total."
+        },
+        "hasPhysicalItems": {
+          "type": "boolean",
+          "description": "Whether the order includes physical mobile accessories."
+        },
+        "paymentVerified": {
+          "type": "boolean",
+          "description": "Whether payment has been confirmed by the store admin."
+        },
+        "payerPhone": {
+          "type": "string",
+          "description": "Sender phone number or InstaPay account used for transfer."
+        },
+        "transferredAmount": {
+          "type": "number",
+          "description": "Transferred amount reported by the customer."
+        },
+        "customerEmail": {
+          "type": "string",
+          "description": "Authenticated customer email for admin reference."
+        },
+        "recipientName": {
+          "type": "string",
+          "description": "Optional recipient name for delivery."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional recipient phone number."
+        },
+        "shippingAddress": {
+          "type": "string",
+          "description": "Optional delivery street address."
+        },
+        "topUpDetails": {
+          "type": "string",
+          "description": "Optional summary of player IDs for top-up items."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "orderNumber",
+        "status",
+        "paymentMethod",
+        "itemsSummary",
+        "itemsCount",
+        "subtotal",
+        "discount",
+        "shippingFee",
+        "totalAmount",
+        "hasPhysicalItems",
+        "paymentVerified",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedAccount": {
+      "title": "SavedAccount",
+      "description": "Saved gaming player ID and server details for faster top-ups.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "gameId": {
+          "type": "string",
+          "enum": ["pubg", "freefire", "mlbb", "valorant", "roblox", "psn"],
+          "description": "Supported game identifier."
+        },
+        "gameName": {
+          "type": "string",
+          "description": "Display name of the game."
+        },
+        "playerId": {
+          "type": "string",
+          "description": "Player ID or account tag."
+        },
+        "serverZone": {
+          "type": "string",
+          "description": "Optional server or zone ID."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Optional friendly label for the gaming account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "gameId",
+        "gameName",
+        "playerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Favorite": {
+      "title": "Favorite",
+      "description": "A catalog product bookmarked by the user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "productId": {
+          "type": "string",
+          "description": "Catalog product identifier matching the document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "productId",
+        "createdAt"
+      ]
+    },
+    "Ticket": {
+      "title": "Ticket",
+      "description": "An order support ticket opened by a customer and answered by the 4R developer/admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "orderTotal": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "subject": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["open", "answered", "closed"]
+        },
+        "lastMessage": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "customerName": { "type": "string" },
+        "unreadForAdmin": { "type": "boolean" },
+        "unreadForCustomer": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "orderId",
+        "orderNumber",
+        "orderTotal",
+        "paymentMethod",
+        "subject",
+        "status",
+        "lastMessage",
+        "unreadForAdmin",
+        "unreadForCustomer",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TicketMessage": {
+      "title": "TicketMessage",
+      "description": "A single message inside a customer order support ticket.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderRole": {
+          "type": "string",
+          "enum": ["customer", "admin"]
+        },
+        "senderName": { "type": "string" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ticketId",
+        "senderId",
+        "senderRole",
+        "senderName",
+        "body",
+        "createdAt"
+      ]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Live store shipping fees, payment numbers, optional status notice banner, category display labels, and custom categories.",
+      "type": "object",
+      "properties": {
+        "shippingFeeEgp": { "type": "number" },
+        "freeShippingThresholdEgp": { "type": "number" },
+        "vodafoneCashNumber": { "type": "string" },
+        "instapayNumber": { "type": "string" },
+        "storeNoticeBanner": { "type": "string" },
+        "categoryLabels": { "type": "object" },
+        "customCategories": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shippingFeeEgp",
+        "freeShippingThresholdEgp",
+        "vodafoneCashNumber",
+        "instapayNumber",
+        "updatedAt"
+      ]
+    },
+    "DeveloperAuth": {
+      "title": "DeveloperAuth",
+      "description": "Salted SHA-256 credentials for unlocking the 4R Developer Studio.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "salt": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "passwordHash", "salt", "updatedAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Developer-managed accessory, game title, top-up package, flash offer, or UI banner slot with optional custom image.",
+      "type": "object",
+      "properties": {
+        "itemKind": {
+          "type": "string",
+          "enum": ["accessory", "topup_package", "game_title", "ui_banner", "flash_offer"]
+        },
+        "titleAr": { "type": "string" },
+        "subtitleAr": { "type": "string" },
+        "descriptionAr": { "type": "string" },
+        "categoryKey": { "type": "string" },
+        "gameId": { "type": "string" },
+        "amountText": { "type": "string" },
+        "imageData": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "currencyNameAr": { "type": "string" },
+        "deliveryTimeAr": { "type": "string" },
+        "idPlaceholderAr": { "type": "string" },
+        "zonePlaceholderAr": { "type": "string" },
+        "requiresServerZone": { "type": "boolean" },
+        "priceEgp": { "type": "number" },
+        "originalPriceEgp": { "type": "number" },
+        "badgeAr": { "type": "string" },
+        "featuredDeal": { "type": "boolean" },
+        "warrantyMonths": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemKind", "titleAr", "priceEgp", "active", "updatedAt"]
+    },
+    "WarrantyRequest": {
+      "title": "WarrantyRequest",
+      "description": "1-year warranty replacement request submitted by a customer for developer-designated warranty products after confirming no cuts, no breaks, and keeping the original box.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "purchaseTimestampMillis": { "type": "integer" },
+        "productId": { "type": "string" },
+        "productTitle": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "issueDescription": { "type": "string" },
+        "noCutConfirmed": { "type": "boolean" },
+        "noBreakConfirmed": { "type": "boolean" },
+        "hasOriginalBoxConfirmed": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "completed", "rejected"]
+        },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "orderNumber",
+        "productId",
+        "productTitle",
+        "customerPhone",
+        "issueDescription",
+        "noCutConfirmed",
+        "noBreakConfirmed",
+        "hasOriginalBoxConfirmed",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StorePromo": {
+      "title": "StorePromo",
+      "description": "Developer-managed live promo code with percent or fixed EGP discount.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "discountType": { "type": "string", "enum": ["percent", "fixed"] },
+        "discountValue": { "type": "number" },
+        "minOrderEgp": { "type": "number" },
+        "maxDiscountEgp": { "type": "number" },
+        "descriptionAr": { "type": "string" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "discountType",
+        "discountValue",
+        "minOrderEgp",
+        "maxDiscountEgp",
+        "descriptionAr",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "StoreAnnouncement": {
+      "title": "StoreAnnouncement",
+      "description": "Broadcast message or promotional alert sent by the developer to store customers.",
+      "type": "object",
+      "properties": {
+        "titleAr": { "type": "string" },
+        "bodyAr": { "type": "string" },
+        "kind": { "type": "string", "enum": ["offer", "product", "alert"] },
+        "promoCode": { "type": "string" },
+        "targetGameId": { "type": "string" },
+        "targetCategoryKey": { "type": "string" },
+        "imageData": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "titleAr",
+        "bodyAr",
+        "kind",
+        "pinned",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/cart_items/{cartItemId}": {
+      "schema": { "$ref": "#/entities/CartItem" },
+      "description": "User-scoped shopping cart items."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "User-scoped order history and payment verification records."
+    },
+    "/users/{userId}/saved_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/SavedAccount" },
+      "description": "User-scoped saved game Player IDs."
+    },
+    "/users/{userId}/favorites/{productId}": {
+      "schema": { "$ref": "#/entities/Favorite" },
+      "description": "User-scoped favorite catalog products."
+    },
+    "/users/{userId}/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/Ticket" },
+      "description": "User-scoped support tickets linked to orders."
+    },
+    "/users/{userId}/tickets/{ticketId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/TicketMessage" },
+      "description": "Messages within an order support ticket."
+    },
+    "/users/{userId}/warranty_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WarrantyRequest" },
+      "description": "User-scoped 1-year warranty replacement requests."
+    },
+    "/store_settings/main": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Public store configuration (shipping, payment numbers, category labels)."
+    },
+    "/store_settings/developer_auth": {
+      "schema": { "$ref": "#/entities/DeveloperAuth" },
+      "description": "Admin-only developer login credentials hash."
+    },
+    "/store_catalog_items/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Developer-managed product, game, offer, and UI banner catalog entries."
+    },
+    "/store_promos/{promoId}": {
+      "schema": { "$ref": "#/entities/StorePromo" },
+      "description": "Developer-managed live promo codes."
+    },
+    "/store_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/StoreAnnouncement" },
+      "description": "Developer broadcast messages and promotional alerts to customers."
+    }
+  }
+}
