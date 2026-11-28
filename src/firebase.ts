@@ -35,14 +35,19 @@ export const auth = getAuth(app);
 auth.languageCode = 'ar';
 
 // ضمان حفظ الجلسة في LocalStorage على الموبايل وتطبيق الأندرويد
-void setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.error('Persistence error:', err);
-});
+export const persistenceReadyPromise = setPersistence(auth, browserLocalPersistence).catch(
+  (err) => {
+    console.error('Persistence error:', err);
+  }
+);
 
-// استقبال نتيجة تسجيل الدخول بعد العودة من صفحة Google على الموبايل
-void getRedirectResult(auth).catch((err) => {
-  console.error('Redirect auth error:', err);
-});
+// استقبال نتيجة التوجيه عند تحميل الصفحة لضمان عدم ضياع الجلسة بعد العودة من Google
+export const redirectResultPromise = persistenceReadyPromise
+  .then(() => getRedirectResult(auth))
+  .catch((err) => {
+    console.error('Redirect auth error:', err);
+    return null;
+  });
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -115,30 +120,30 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-// دالة اكتشاف الموبايل أو تطبيق الأندرويد (WebView)
-function isMobileOrWebView(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|wv/i.test(ua);
-}
-
 export async function signInWithGoogle(): Promise<void> {
-  // على الموبايل أو تطبيق الأندرويد: استخدم التوجيه المباشر بدلاً من النافذة المنبثقة
-  if (isMobileOrWebView()) {
-    await signInWithRedirect(auth, googleProvider);
-    return;
-  }
+  await persistenceReadyPromise;
 
-  // على الكمبيوتر: استخدم النافذة المنبثقة مع التحويل للتوجيه لو المتصفح حظرها
   try {
+    // استخدام Popup كخيار أول على الكمبيوتر والموبايل لتجنب ضياع الكوكيز في Redirect
     await signInWithPopup(auth, googleProvider);
   } catch (error: unknown) {
     const code = (error as { code?: string })?.code || '';
-    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-      await signInWithRedirect(auth, googleProvider);
-    } else {
+
+    // إذا قام المستخدم بإغلاق النافذة بنفسه، لا تفعل شيئاً
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       throw error;
     }
+
+    // التحويل للتوجيه فقط إذا حظر المتصفح أو الـ WebView النوافذ المنبثقة
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return;
+    }
+
+    throw error;
   }
 }
 
