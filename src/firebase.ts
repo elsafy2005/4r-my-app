@@ -1,8 +1,12 @@
 import { initializeApp, SDK_VERSION } from 'firebase/app';
 import {
+  browserLocalPersistence,
   browserPopupRedirectResolver,
+  browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
   PopupRedirectResolver,
   signInWithPopup,
   signOut as firebaseSignOut
@@ -37,9 +41,6 @@ function createFirestore(): Firestore {
 }
 
 export const db = createFirestore();
-export const auth = getAuth(app);
-auth.languageCode = 'ar';
-
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -128,7 +129,12 @@ type ResolverConstructor = new () => ResolverInstanceLike;
 
 const BaseResolver = browserPopupRedirectResolver as unknown as ResolverConstructor;
 
-let pendingPopupWindow: Window | null = null;
+interface PendingPopupState {
+  win: Window;
+  eventId: string;
+}
+
+let pendingPopupState: PendingPopupState | null = null;
 
 function createAuthError(code: string, message: string): Error & { code: string } {
   const err = new Error(message) as Error & { code: string };
@@ -136,9 +142,35 @@ function createAuthError(code: string, message: string): Error & { code: string 
   return err;
 }
 
+function generateSyncEventId(): string {
+  const chars = '0123456789';
+  let result = '';
+  for (let i = 0; i < 10; i += 1) {
+    result += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return result;
+}
+
+function buildGoogleHandlerUrl(eventId: string, appName: string, languageCode?: string | null): string {
+  const params = new URLSearchParams({
+    apiKey: firebaseConfig.apiKey,
+    appName: appName || '[DEFAULT]',
+    authType: 'signInViaPopup',
+    redirectUrl: window.location.href,
+    v: SDK_VERSION,
+    eventId,
+    providerId: 'google.com',
+    customParameters: JSON.stringify({ prompt: 'select_account' })
+  });
+  if (languageCode) {
+    params.set('hl', languageCode);
+  }
+  return `https://${firebaseConfig.authDomain}/__/auth/handler?${params.toString()}`;
+}
+
 class SyncWindowPopupResolver extends BaseResolver {
   override async _initialize(authInternal: unknown): Promise<unknown> {
-    const win = pendingPopupWindow;
+    const win = pendingPopupState?.win ?? null;
     let pollTimer: number | undefined;
     let timeoutTimer: number | undefined;
 
@@ -181,10 +213,11 @@ class SyncWindowPopupResolver extends BaseResolver {
     authType: string,
     eventId?: string
   ): Promise<{ window: Window | null; associatedEvent: string | null; close: () => void }> {
-    const win = pendingPopupWindow;
-    pendingPopupWindow = null;
+    const pending = pendingPopupState;
+    pendingPopupState = null;
 
-    if (win) {
+    if (pending) {
+      const { win, eventId: syncEventId } = pending;
       let isClosed = false;
       try {
         isClosed = win.closed;
@@ -195,63 +228,62 @@ class SyncWindowPopupResolver extends BaseResolver {
         throw createAuthError('auth/popup-closed-by-user', 'Popup closed by user');
       }
 
-      const internal = authInternal as {
-        config?: { apiKey?: string; authDomain?: string };
-        name?: string;
-        languageCode?: string | null;
-      };
-      const apiKey = internal?.config?.apiKey;
-      const authDomain = internal?.config?.authDomain;
-
-      if (apiKey && authDomain) {
-        const params = new URLSearchParams({
-          apiKey,
-          appName: internal.name || '[DEFAULT]',
-          authType,
-          redirectUrl: window.location.href,
-          v: SDK_VERSION,
-          eventId: eventId || '',
-          providerId: 'google.com',
-          customParameters: JSON.stringify({ prompt: 'select_account' })
-        });
-        if (internal.languageCode) {
-          params.set('hl', internal.languageCode);
-        }
-        const handlerUrl = `https://${authDomain}/__/auth/handler?${params.toString()}`;
-        win.location.replace(handlerUrl);
-        return {
-          window: win,
-          associatedEvent: null,
-          close: () => {
-            try {
-              win.close();
-            } catch {
-              // ignore
-            }
+      return {
+        window: win,
+        get associatedEvent() {
+          return syncEventId;
+        },
+        set associatedEvent(_value: string | null) {
+          // Keep the pre-generated eventId already embedded in handlerUrl
+        },
+        close: () => {
+          try {
+            win.close();
+          } catch {
+            // ignore
           }
-        };
-      }
+        }
+      };
     }
 
     return super._openPopup(authInternal, provider, authType, eventId);
   }
 }
 
+function createAuth() {
+  try {
+    const authInstance = initializeAuth(app, {
+      popupRedirectResolver: SyncWindowPopupResolver as unknown as PopupRedirectResolver,
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence
+      ]
+    });
+    authInstance.languageCode = 'ar';
+    return authInstance;
+  } catch {
+    const authInstance = getAuth(app);
+    authInstance.languageCode = 'ar';
+    return authInstance;
+  }
+}
+
+export const auth = createAuth();
+
 function isMobileOrIOSBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent);
 }
 
-function writePopupLoadingPage(win: Window): void {
-  try {
-    win.document.open();
-    win.document.write(
-      '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>تسجيل الدخول — 4R</title></head><body style="margin:0;background:#0A101F;color:#F1F5F9;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px"><div style="max-width:320px"><div style="font-size:22px;font-weight:800;color:#22D3EE;margin-bottom:8px">متجر 4R</div><div style="font-size:14px;color:#94A3B8;line-height:1.7">جاري فتح صفحة تسجيل الدخول بحساب Google...</div></div></body></html>'
-    );
-    win.document.close();
-  } catch {
-    // ignore if browser restricts writing to about:blank document
-  }
+export function isIOSStandalonePWA(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const navStandalone = (navigator as { standalone?: boolean }).standalone === true;
+  const displayStandalone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  return isIOS && (navStandalone || displayStandalone);
 }
 
 let activeSignInPromise: Promise<void> | null = null;
@@ -261,18 +293,22 @@ export function signInWithGoogle(): Promise<void> {
     return activeSignInPromise;
   }
 
-  // Open popup window synchronously inside the user tap so iOS Safari / Chrome iOS never block it
+  // Open the real Firebase Auth handler URL synchronously inside the user tap
+  // so iOS Safari navigates straight to Google without about:blank or background-tab throttling.
   let preWin: Window | null = null;
   if (typeof window !== 'undefined') {
+    const syncEventId = generateSyncEventId();
+    const handlerUrl = buildGoogleHandlerUrl(syncEventId, auth.name, auth.languageCode);
+
     if (isMobileOrIOSBrowser()) {
-      preWin = window.open('', '_blank');
+      preWin = window.open(handlerUrl, '_blank');
     } else {
       const width = 500;
       const height = 600;
       const left = Math.max(0, Math.round((window.screen.availWidth - width) / 2));
       const top = Math.max(0, Math.round((window.screen.availHeight - height) / 2));
       preWin = window.open(
-        '',
+        handlerUrl,
         '4r_google_auth',
         `width=${width},height=${height},left=${left},top=${top},location=yes,resizable=yes,scrollbars=yes`
       );
@@ -282,8 +318,13 @@ export function signInWithGoogle(): Promise<void> {
       return Promise.reject(createAuthError('auth/popup-blocked', 'Popup blocked by browser'));
     }
 
-    writePopupLoadingPage(preWin);
-    pendingPopupWindow = preWin;
+    try {
+      preWin.focus();
+    } catch {
+      // ignore
+    }
+
+    pendingPopupState = { win: preWin, eventId: syncEventId };
   }
 
   activeSignInPromise = (async () => {
@@ -293,13 +334,13 @@ export function signInWithGoogle(): Promise<void> {
       SyncWindowPopupResolver as unknown as PopupRedirectResolver
     );
   })().finally(() => {
-    if (pendingPopupWindow) {
+    if (pendingPopupState) {
       try {
-        pendingPopupWindow.close();
+        pendingPopupState.win.close();
       } catch {
         // ignore
       }
-      pendingPopupWindow = null;
+      pendingPopupState = null;
     }
     activeSignInPromise = null;
   });
@@ -319,7 +360,10 @@ export function formatAuthErrorAr(error: unknown): string | null {
     return null;
   }
   if (combined.includes('popup-blocked')) {
-    return 'متصفح الآيفون منع نافذة تسجيل الدخول — فعّل السماح بالنوافذ المنبثقة في إعدادات Safari أو اضغط السماح عند ظهوره';
+    return 'متصفح الآيفون منع نافذة تسجيل الدخول — اضغط السماح (Allow) عند ظهور التنبيه أو فعّل النوافذ المنبثقة في إعدادات Safari';
+  }
+  if (combined.includes('web-storage-unsupported')) {
+    return 'المتصفح يمنع حفظ بيانات الجلسة — افتح المتجر في Safari وتأكد من عدم تفعيل حظر جميع ملفات الارتباط';
   }
   if (combined.includes('network-request-failed')) {
     return 'الاتصال بخدمة Google بطيء أو محجوب حالياً، تأكد من الشبكة أو افتح المتجر في Safari وحاول مرة أخرى';

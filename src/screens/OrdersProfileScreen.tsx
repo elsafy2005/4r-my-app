@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { formatEgp } from '../config/storeConfig';
 import { useStore } from '../context/StoreContext';
+import { isIOSStandalonePWA } from '../firebase';
 import {
   OrderStatus,
   orderStatusFromKey,
@@ -37,8 +38,10 @@ import { CreateWarrantyReplacementModal } from '../components/WarrantyReplacemen
 export const OrdersProfileScreen: React.FC = () => {
   const {
     currentUser,
+    authReady,
     isSignedIn,
     isSigningIn,
+    authError,
     isAdminUser,
     handleGoogleSignIn,
     handleSignOut,
@@ -81,7 +84,21 @@ export const OrdersProfileScreen: React.FC = () => {
     }
   };
 
+  if (!authReady) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-8 text-center space-y-3 shadow-xl">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-cyan-500/15 text-[var(--primary)] flex items-center justify-center animate-pulse">
+            <User className="w-6 h-6" />
+          </div>
+          <p className="text-sm font-bold text-[var(--text-muted)]">جاري استعادة جلسة الحساب...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!isSignedIn) {
+    const standaloneIOS = isIOSStandalonePWA();
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4">
         <div className="max-w-md w-full rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-6 sm:p-8 text-center space-y-5 shadow-xl">
@@ -91,7 +108,7 @@ export const OrdersProfileScreen: React.FC = () => {
           <div className="space-y-2">
             <h2 className="text-xl font-black">حسابك وطلباتك في 4R</h2>
             <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-              سجّل دخولك بحساب Google لمتابعة طلباتك، حفظ معرفات الألعاب، فتح تذاكر الدعم، وتقديم طلبات الضمان.
+              سجّل دخولك بحساب Google لمتابعة طلباتك، حفظ معرفات الألعاب، فتح تذاكر الدعم، وتقديم طلبات الضمان. يظل حسابك محفوظاً تلقائياً حتى تسجّل الخروج بنفسك.
             </p>
           </div>
           <button
@@ -103,6 +120,16 @@ export const OrdersProfileScreen: React.FC = () => {
             <LogIn className="w-4 h-4" />
             {isSigningIn ? 'جاري فتح Google...' : 'تسجيل الدخول بحساب Google'}
           </button>
+          {authError && (
+            <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-300 leading-relaxed text-right">
+              {authError}
+            </div>
+          )}
+          {standaloneIOS && (
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 leading-relaxed text-right">
+              إذا كنت تفتح المتجر من أيقونة الشاشة الرئيسية على الآيفون ولم يكتمل تسجيل الدخول، افتح الرابط أولاً في متصفح Safari وسجّل دخولك هناك.
+            </div>
+          )}
           <div className="flex justify-center">
             <PWAInstallButton />
           </div>

@@ -177,9 +177,10 @@ export const OfflineReconnectingBanner: React.FC<{
 
 export const GuestSignInPromptModal: React.FC<{
   reasonMessage: string | null;
+  errorMessage?: string | null;
   onDismiss: () => void;
   onSignIn: () => Promise<void>;
-}> = ({ reasonMessage, onDismiss, onSignIn }) => {
+}> = ({ reasonMessage, errorMessage, onDismiss, onSignIn }) => {
   const [busy, setBusy] = useState(false);
 
   if (!reasonMessage) return null;
@@ -228,8 +229,14 @@ export const GuestSignInPromptModal: React.FC<{
           className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3.5 text-sm hover:opacity-90 transition disabled:opacity-60 cursor-pointer"
         >
           <LogIn className="w-4 h-4" />
-          {busy ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول بحساب Google'}
+          {busy ? 'جاري فتح Google...' : 'تسجيل الدخول بحساب Google'}
         </button>
+
+        {errorMessage && (
+          <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-300 leading-relaxed text-right">
+            {errorMessage}
+          </div>
+        )}
 
         <button
           type="button"

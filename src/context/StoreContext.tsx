@@ -42,6 +42,7 @@ interface StoreContextValue {
   authReady: boolean;
   isSignedIn: boolean;
   isSigningIn: boolean;
+  authError: string | null;
   isAdminUser: boolean;
   isDarkTheme: boolean;
   toggleTheme: () => void;
@@ -205,6 +206,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() => {
     try {
@@ -750,13 +752,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const handleGoogleSignIn = useCallback(async () => {
     if (isSigningIn) return;
     setIsSigningIn(true);
+    setAuthError(null);
     try {
       await signInWithGoogle();
       setGuestSignInReason(null);
+      setAuthError(null);
       showMessage('أهلاً بك في متجر 4R!');
     } catch (err) {
       const friendly = formatAuthErrorAr(err);
       if (friendly) {
+        setAuthError(friendly);
         showMessage(friendly);
       }
     } finally {
@@ -1283,6 +1288,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       authReady,
       isSignedIn,
       isSigningIn,
+      authError,
       isAdminUser,
       isDarkTheme,
       toggleTheme,
@@ -1371,6 +1377,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       authReady,
       isSignedIn,
       isSigningIn,
+      authError,
       isAdminUser,
       isDarkTheme,
       toggleTheme,

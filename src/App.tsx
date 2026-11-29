@@ -57,6 +57,7 @@ const AppShell: React.FC = () => {
     guestSignInReason,
     dismissGuestSignIn,
     handleGoogleSignIn,
+    authError,
     activeTicketForChat,
     activeTicketIsAdminMode,
     activeTicketMessages,
@@ -239,6 +240,7 @@ const AppShell: React.FC = () => {
 
       <GuestSignInPromptModal
         reasonMessage={guestSignInReason}
+        errorMessage={authError}
         onDismiss={dismissGuestSignIn}
         onSignIn={handleGoogleSignIn}
       />
