@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  Download,
   Flame,
   Gamepad2,
   Heart,
@@ -22,6 +23,7 @@ import {
   allStoreFilterEntries,
   calcDiscountPercent,
   FlashOfferDeal,
+  normalizeAndroidAppUrl,
   ProductItem,
   productHasOneYearWarranty,
   StoreCategory,
@@ -90,6 +92,11 @@ export const HomeStoreScreen: React.FC = () => {
   const gamingBannerSrc =
     uiSlots[StoreUiSlots.GAMING_BANNER]?.imageData || STORE_ASSET_IMAGES.gamingBanner;
 
+  const androidAppUrl = useMemo(
+    () => normalizeAndroidAppUrl(storeSettings.androidAppUrl),
+    [storeSettings.androidAppUrl]
+  );
+
   const handleFlashOfferClick = (offer: FlashOfferDeal) => {
     if (!offer.isFromFlashCatalog) {
       const matched = accessories.find((a) => a.id === offer.id);
@@ -136,7 +143,20 @@ export const HomeStoreScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {androidAppUrl && (
+            <a
+              href={androidAppUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              download
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-2.5 py-1.5 text-xs hover:bg-emerald-500/25 transition"
+              title="تحميل تطبيق 4R للأندرويد (APK)"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>تطبيق Android</span>
+            </a>
+          )}
           <PWAInstallButton compact />
 
           <button

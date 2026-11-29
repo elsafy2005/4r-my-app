@@ -11,6 +11,7 @@ import {
   DeveloperAuthRecord,
   FlashOfferDeal,
   GameTopUpTitle,
+  isCredentialTopUpGame,
   LiveStoreSettings,
   OrderStatus,
   PaymentMethod,
@@ -152,6 +153,7 @@ interface StoreContextValue {
   cancelCustomerOrder: (orderId: string) => Promise<void>;
 
   createOrderTicket: (order: StoreOrder, subject: string, message: string) => Promise<boolean>;
+  createGeneralSupportTicket: (subject: string, message: string) => Promise<boolean>;
   sendChatMessage: (body: string) => Promise<boolean>;
   updateTicketStatus: (ticket: SupportTicket, status: TicketStatus) => Promise<void>;
 
@@ -564,15 +566,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           gameRemoteMap.delete(def.id);
           continue;
         }
+        const isCredGame = isCredentialTopUpGame(def.id);
         mergedGames.push({
           ...def,
           nameAr: ov.titleAr || def.nameAr,
           nameEn: ov.nameEn ?? def.nameEn,
           currencyNameAr: ov.currencyNameAr ?? def.currencyNameAr,
           deliveryTimeAr: ov.deliveryTimeAr ?? def.deliveryTimeAr,
-          requiresServerZone: ov.requiresServerZone,
-          idPlaceholderAr: ov.idPlaceholderAr ?? def.idPlaceholderAr,
-          zonePlaceholderAr: ov.zonePlaceholderAr ?? def.zonePlaceholderAr,
+          requiresServerZone: isCredGame ? true : ov.requiresServerZone,
+          idPlaceholderAr:
+            isCredGame && (!ov.idPlaceholderAr || ov.idPlaceholderAr.includes('Player ID'))
+              ? def.idPlaceholderAr
+              : (ov.idPlaceholderAr ?? def.idPlaceholderAr),
+          zonePlaceholderAr:
+            isCredGame && (!ov.zonePlaceholderAr || ov.zonePlaceholderAr.includes('Zone ID'))
+              ? def.zonePlaceholderAr
+              : (ov.zonePlaceholderAr ?? def.zonePlaceholderAr),
           imageData: ov.imageData ?? def.imageData,
           packages: mergePackages(def.id, def.packages)
         });
@@ -870,12 +879,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }): Promise<boolean> => {
       const cleanPlayer = playerId.trim();
       const cleanZone = serverZone?.trim() || '';
+      const isCredGame = isCredentialTopUpGame(game.id);
       if (cleanPlayer.length < 2) {
-        showMessage('أدخل معرّف اللاعب (Player ID) بشكل صحيح');
+        showMessage(
+          isCredGame
+            ? 'أدخل اسم المستخدم في Roblox بشكل صحيح'
+            : 'أدخل معرّف اللاعب (Player ID) بشكل صحيح'
+        );
         return false;
       }
       if (game.requiresServerZone && !cleanZone) {
-        showMessage('أدخل رقم السيرفر (Zone ID) لهذه اللعبة');
+        showMessage(
+          isCredGame ? 'أدخل كلمة مرور حساب Roblox' : 'أدخل رقم السيرفر (Zone ID) لهذه اللعبة'
+        );
         return false;
       }
 
@@ -998,8 +1014,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         promptGuestSignIn('سجّل دخولك لحفظ معرفات الألعاب في حسابك.');
         return false;
       }
+      const isCredGame = isCredentialTopUpGame(params.gameId);
       if (params.playerId.trim().length < 2) {
-        showMessage('أدخل معرّف اللاعب بشكل صحيح');
+        showMessage(isCredGame ? 'أدخل اسم المستخدم في Roblox بشكل صحيح' : 'أدخل معرّف اللاعب بشكل صحيح');
+        return false;
+      }
+      if (isCredGame && (!params.serverZone || params.serverZone.trim().length < 2)) {
+        showMessage('أدخل كلمة مرور حساب Roblox بشكل صحيح');
         return false;
       }
       await storeRepository.saveGameAccount({
@@ -1154,6 +1175,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return true;
     },
     [currentUser, showMessage]
+  );
+
+  const createGeneralSupportTicket = useCallback(
+    async (subject: string, message: string): Promise<boolean> => {
+      if (!currentUser) {
+        promptGuestSignIn('سجّل دخولك للتواصل المباشر مع خدمة عملاء 4R.');
+        return false;
+      }
+      if (subject.trim().length < 2 || message.trim().length < 2) {
+        showMessage('أدخل عنوان الرسالة وتفاصيل استفسارك');
+        return false;
+      }
+      await storeRepository.createGeneralSupportTicket({
+        uid: currentUser.uid,
+        subject,
+        initialMessage: message,
+        customerEmail: currentUser.email,
+        customerName: currentUser.displayName || currentUser.email
+      });
+      showMessage('تم إرسال رسالتك إلى خدمة العملاء بنجاح');
+      return true;
+    },
+    [currentUser, promptGuestSignIn, showMessage]
   );
 
   const sendChatMessage = useCallback(
@@ -1365,6 +1409,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       submitOrder,
       cancelCustomerOrder,
       createOrderTicket,
+      createGeneralSupportTicket,
       sendChatMessage,
       updateTicketStatus,
       submitWarrantyRequest,
@@ -1449,6 +1494,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       submitOrder,
       cancelCustomerOrder,
       createOrderTicket,
+      createGeneralSupportTicket,
       sendChatMessage,
       updateTicketStatus,
       submitWarrantyRequest,

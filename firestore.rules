@@ -171,7 +171,7 @@ service cloud.firestore {
              data.orderNumber.size() >= 3 &&
              data.orderNumber.size() <= 32 &&
              data.orderTotal is number &&
-             data.orderTotal > 0 &&
+             data.orderTotal >= 0 &&
              data.orderTotal <= 500000 &&
              data.paymentMethod is string &&
              data.paymentMethod.size() >= 1 &&
@@ -474,6 +474,8 @@ service cloud.firestore {
              data.instapayNumber.size() >= 4 &&
              data.instapayNumber.size() <= 50 &&
              isOptionalString(data, 'storeNoticeBanner', 180) &&
+             isOptionalString(data, 'androidAppUrl', 500) &&
+             (!('androidAppUrl' in data) || data.androidAppUrl.matches('^(https?://|/).*')) &&
              (!('categoryLabels' in data) || data.categoryLabels is map) &&
              (!('customCategories' in data) || data.customCategories is map) &&
              data.updatedAt is timestamp &&
@@ -564,7 +566,7 @@ service cloud.firestore {
                                incoming().keys().hasOnly([
                                  'shippingFeeEgp', 'freeShippingThresholdEgp',
                                  'vodafoneCashNumber', 'instapayNumber',
-                                 'storeNoticeBanner',
+                                 'storeNoticeBanner', 'androidAppUrl',
                                  'categoryLabels', 'customCategories', 'updatedAt'
                                ]) &&
                                isValidStoreSettings(incoming());

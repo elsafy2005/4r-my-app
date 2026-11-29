@@ -19,6 +19,7 @@ import { formatEgp } from '../../config/storeConfig';
 import { useStore } from '../../context/StoreContext';
 import { storeRepository } from '../../services/storeRepository';
 import {
+  isGeneralSupportTicket,
   OrderStatus,
   orderStatusFromKey,
   paymentMethodDisplayLabel,
@@ -419,8 +420,12 @@ const DeveloperTicketsTab: React.FC<{
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-[var(--primary)]" />
-              <span className="text-sm font-black">{t.orderNumber}</span>
-              <span className="text-xs text-[var(--text-muted)]">• {formatEgp(t.orderTotal)}</span>
+              <span className="text-sm font-black">
+                {isGeneralSupportTicket(t) ? 'خدمة العملاء' : t.orderNumber}
+              </span>
+              {!isGeneralSupportTicket(t) && (
+                <span className="text-xs text-[var(--text-muted)]">• {formatEgp(t.orderTotal)}</span>
+              )}
             </div>
             <TicketStatusChip statusKey={t.status} />
           </div>

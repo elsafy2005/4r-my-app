@@ -132,8 +132,19 @@ export const CartCheckoutScreen: React.FC = () => {
                     <h3 className="text-sm font-extrabold leading-snug">{item.title}</h3>
                     {item.playerId && (
                       <p className="text-xs text-amber-400 font-bold">
-                        Player ID: {item.playerId}
-                        {item.serverZone ? ` • Zone: ${item.serverZone}` : ''}
+                        {item.productId.startsWith('rbx_') || item.title.includes('روبلوكس') ? (
+                          <>
+                            اسم المستخدم: {item.playerId}
+                            {item.serverZone
+                              ? ` • كلمة المرور: ${'•'.repeat(Math.min(8, item.serverZone.length))}`
+                              : ''}
+                          </>
+                        ) : (
+                          <>
+                            Player ID: {item.playerId}
+                            {item.serverZone ? ` • Zone: ${item.serverZone}` : ''}
+                          </>
+                        )}
                       </p>
                     )}
                     <p className="text-xs text-[var(--text-muted)]">

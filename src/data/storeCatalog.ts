@@ -289,9 +289,9 @@ export const DEFAULT_GAMES: GameTopUpTitle[] = [
     nameEn: 'Roblox Robux',
     currencyNameAr: 'روبوكس Robux',
     deliveryTimeAr: 'تسليم فوري لحسابك',
-    requiresServerZone: false,
-    idPlaceholderAr: 'أدخل اسم المستخدم في Roblox',
-    zonePlaceholderAr: 'معرف السيرفر (Zone ID)',
+    requiresServerZone: true,
+    idPlaceholderAr: 'اسم المستخدم في Roblox (Username)',
+    zonePlaceholderAr: 'كلمة مرور حساب Roblox (Password)',
     accentColor: '#10B981',
     imageUrl: '/assets/images/img_game_roblox.jpg',
     packages: [

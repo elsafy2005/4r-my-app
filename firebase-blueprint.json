@@ -322,6 +322,7 @@
         "vodafoneCashNumber": { "type": "string" },
         "instapayNumber": { "type": "string" },
         "storeNoticeBanner": { "type": "string" },
+        "androidAppUrl": { "type": "string" },
         "categoryLabels": { "type": "object" },
         "customCategories": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }

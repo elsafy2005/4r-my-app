@@ -4,7 +4,11 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
+  Eye,
+  EyeOff,
   Gamepad2,
+  Headphones,
   Heart,
   LogIn,
   LogOut,
@@ -22,6 +26,9 @@ import { formatEgp } from '../config/storeConfig';
 import { useStore } from '../context/StoreContext';
 import { isIOSStandalonePWA } from '../firebase';
 import {
+  isCredentialTopUpGame,
+  isGeneralSupportTicket,
+  normalizeAndroidAppUrl,
   OrderStatus,
   orderStatusFromKey,
   paymentMethodDisplayLabel,
@@ -34,7 +41,7 @@ import {
   TicketStatusChip,
   WarrantyStatusChip
 } from '../components/StoreUiComponents';
-import { CreateOrderTicketModal } from '../components/TicketModals';
+import { CreateGeneralSupportTicketModal, CreateOrderTicketModal } from '../components/TicketModals';
 import { CreateWarrantyReplacementModal } from '../components/WarrantyReplacementModal';
 
 export const OrdersProfileScreen: React.FC = () => {
@@ -45,6 +52,7 @@ export const OrdersProfileScreen: React.FC = () => {
     isSigningIn,
     authError,
     isAdminUser,
+    storeSettings,
     handleGoogleSignIn,
     handleSignOut,
     openDeveloperStudio,
@@ -61,14 +69,18 @@ export const OrdersProfileScreen: React.FC = () => {
     deleteGameAccount,
     cancelCustomerOrder,
     createOrderTicket,
+    createGeneralSupportTicket,
     openTicketChat,
     submitWarrantyRequest
   } = useStore();
 
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [ticketOrder, setTicketOrder] = useState<StoreOrder | null>(null);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
   const [copiedSafariUrl, setCopiedSafariUrl] = useState(false);
+
+  const androidDownloadUrl = normalizeAndroidAppUrl(storeSettings.androidAppUrl);
 
   const handleCopySafariUrl = async () => {
     try {
@@ -162,8 +174,41 @@ export const OrdersProfileScreen: React.FC = () => {
               </button>
             </div>
           )}
-          <div className="flex justify-center">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {androidDownloadUrl && (
+              <a
+                href={androidDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                download
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-3.5 py-2 text-xs sm:text-sm hover:bg-emerald-500/25 transition"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>تحميل تطبيق الأندرويد (APK)</span>
+              </a>
+            )}
             <PWAInstallButton />
+          </div>
+          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-3.5 text-right flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-cyan-500/15 text-[var(--primary)] flex items-center justify-center shrink-0">
+                <Headphones className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xs font-extrabold">خدمة العملاء والدعم الفني</p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  سجّل دخولك لفتح محادثة مباشرة مع إدارة 4R في أي وقت
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={() => void handleGoogleSignIn()}
+              className="shrink-0 px-3 py-1.5 rounded-xl bg-cyan-500/15 text-[var(--primary)] text-xs font-extrabold hover:bg-cyan-500/25 cursor-pointer"
+            >
+              تواصل الآن
+            </button>
           </div>
         </div>
       </div>
@@ -200,6 +245,18 @@ export const OrdersProfileScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {androidDownloadUrl && (
+            <a
+              href={androidDownloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              download
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-2.5 py-1.5 text-xs hover:bg-emerald-500/25 transition"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>تطبيق Android</span>
+            </a>
+          )}
           <PWAInstallButton compact />
           {isAdminUser && (
             <button
@@ -222,34 +279,62 @@ export const OrdersProfileScreen: React.FC = () => {
         </div>
       </section>
 
+      {/* Customer Service Section */}
+      <section className="rounded-3xl bg-gradient-to-l from-cyan-500/12 via-sky-500/8 to-transparent border border-cyan-500/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+        <div className="flex items-start gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-[var(--primary)]/15 text-[var(--primary)] flex items-center justify-center shrink-0">
+            <Headphones className="w-5 h-5" />
+          </div>
+          <div className="space-y-0.5">
+            <h3 className="text-sm sm:text-base font-black">خدمة العملاء والدعم الفني</h3>
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              عندك استفسار عن منتج أو شحن لعبة أو محتاج مساعدة في طلبك؟ افتح محادثة مباشرة مع فريق 4R.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setSupportModalOpen(true)}
+          className="shrink-0 inline-flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold px-4 py-2.5 text-xs sm:text-sm hover:opacity-90 transition cursor-pointer"
+        >
+          <MessageSquare className="w-4 h-4" />
+          تواصل مع خدمة العملاء
+        </button>
+      </section>
+
       {/* Support Tickets Carousel */}
       {tickets.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center gap-2">
             <MessageSquare className="w-5 h-5 text-[var(--primary)]" />
-            <h3 className="text-base font-extrabold">تذاكر الدعم والمحادثات</h3>
+            <h3 className="text-base font-extrabold">تذاكر خدمة العملاء والمحادثات ({tickets.length})</h3>
           </div>
           <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
-            {tickets.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => openTicketChat(t, false)}
-                className="shrink-0 w-72 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 text-right space-y-2 hover:border-[var(--primary)] transition cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black text-[var(--primary)]">{t.orderNumber}</span>
-                  <TicketStatusChip statusKey={t.status} />
-                </div>
-                <p className="text-xs font-extrabold truncate">{t.subject}</p>
-                <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{t.lastMessage}</p>
-                {t.unreadForCustomer && (
-                  <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">
-                    رد جديد من الإدارة
-                  </span>
-                )}
-              </button>
-            ))}
+            {tickets.map((t) => {
+              const general = isGeneralSupportTicket(t);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => openTicketChat(t, false)}
+                  className="shrink-0 w-72 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 text-right space-y-2 hover:border-[var(--primary)] transition cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-[var(--primary)]">
+                      {general ? 'خدمة العملاء' : t.orderNumber}
+                    </span>
+                    <TicketStatusChip statusKey={t.status} />
+                  </div>
+                  <p className="text-xs font-extrabold truncate">{t.subject}</p>
+                  <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{t.lastMessage}</p>
+                  {t.unreadForCustomer && (
+                    <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">
+                      رد جديد من الإدارة
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
@@ -286,7 +371,11 @@ export const OrdersProfileScreen: React.FC = () => {
                   <span className="text-[11px] font-bold text-amber-400">{acc.gameName}</span>
                   <p className="text-sm font-black truncate">{acc.playerId}</p>
                   {acc.serverZone && (
-                    <p className="text-[11px] text-[var(--text-muted)]">Zone: {acc.serverZone}</p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {isCredentialTopUpGame(acc.gameId)
+                        ? 'كلمة المرور: ••••••'
+                        : `Zone: ${acc.serverZone}`}
+                    </p>
                   )}
                   {acc.nickname && (
                     <p className="text-[11px] text-[var(--primary)]">{acc.nickname}</p>
@@ -497,6 +586,12 @@ export const OrdersProfileScreen: React.FC = () => {
         onSubmit={createOrderTicket}
       />
 
+      <CreateGeneralSupportTicketModal
+        open={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
+        onSubmit={createGeneralSupportTicket}
+      />
+
       <CreateWarrantyReplacementModal
         open={warrantyModalOpen}
         accessories={accessories}
@@ -524,10 +619,12 @@ const AddSavedAccountModal: React.FC<{
   const [playerId, setPlayerId] = useState('');
   const [serverZone, setServerZone] = useState('');
   const [nickname, setNickname] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
 
   if (!open) return null;
   const selectedGame = games.find((g) => g.id === gameId) || games[0];
+  const isCredGame = isCredentialTopUpGame(selectedGame?.id);
 
   return (
     <div
@@ -551,7 +648,10 @@ const AddSavedAccountModal: React.FC<{
 
         <select
           value={gameId}
-          onChange={(e) => setGameId(e.target.value)}
+          onChange={(e) => {
+            setGameId(e.target.value);
+            setShowPassword(false);
+          }}
           className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
         >
           {games.map((g) => (
@@ -570,16 +670,37 @@ const AddSavedAccountModal: React.FC<{
           className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
         />
 
-        {selectedGame?.requiresServerZone && (
-          <input
-            type="text"
-            value={serverZone}
-            onChange={(e) => setServerZone(e.target.value)}
-            placeholder={selectedGame.zonePlaceholderAr}
-            maxLength={40}
-            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
-          />
-        )}
+        {selectedGame?.requiresServerZone &&
+          (isCredGame ? (
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={serverZone}
+                onChange={(e) => setServerZone(e.target.value)}
+                placeholder={selectedGame.zonePlaceholderAr}
+                maxLength={40}
+                autoComplete="off"
+                className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-3.5 pl-11 py-2.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                className="absolute inset-y-0 left-0 px-3 flex items-center text-[var(--text-muted)] hover:text-[var(--primary)] cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          ) : (
+            <input
+              type="text"
+              value={serverZone}
+              onChange={(e) => setServerZone(e.target.value)}
+              placeholder={selectedGame.zonePlaceholderAr}
+              maxLength={40}
+              className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+            />
+          ))}
 
         <input
           type="text"
@@ -592,7 +713,11 @@ const AddSavedAccountModal: React.FC<{
 
         <button
           type="button"
-          disabled={busy || playerId.trim().length < 2}
+          disabled={
+            busy ||
+            playerId.trim().length < 2 ||
+            (isCredGame && serverZone.trim().length < 2)
+          }
           onClick={async () => {
             if (!selectedGame) return;
             setBusy(true);

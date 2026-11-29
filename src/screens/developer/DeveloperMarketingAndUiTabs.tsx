@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  Smartphone,
   Tag,
   Trash2,
   TrendingUp
@@ -19,6 +20,7 @@ import {
   allStoreFilterEntries,
   GameTopUpTitle,
   LiveStoreSettings,
+  normalizeAndroidAppUrl,
   OrderStatus,
   RemoteCatalogItem,
   StoreAnnouncement,
@@ -411,6 +413,8 @@ export const DeveloperSettingsTab: React.FC<{
   const [vodafone, setVodafone] = useState(settings.vodafoneCashNumber);
   const [instapay, setInstapay] = useState(settings.instapayNumber);
   const [notice, setNotice] = useState(settings.storeNoticeBanner ?? '');
+  const [androidAppUrl, setAndroidAppUrl] = useState(settings.androidAppUrl ?? '');
+  const [androidUrlError, setAndroidUrlError] = useState<string | null>(null);
   const [customCategories, setCustomCategories] = useState<Record<string, string>>(
     settings.customCategories
   );
@@ -428,6 +432,13 @@ export const DeveloperSettingsTab: React.FC<{
   });
 
   const handleSave = async () => {
+    const rawAndroid = androidAppUrl.trim();
+    const normalizedAndroid = normalizeAndroidAppUrl(rawAndroid);
+    if (rawAndroid.length > 0 && !normalizedAndroid) {
+      setAndroidUrlError('أدخل رابط تحميل صحيح يبدأ بـ https:// أو http://');
+      return;
+    }
+    setAndroidUrlError(null);
     setSaving(true);
     await onSaveSettings({
       shippingFeeEgp: Math.max(0, Number(StoreConfig.normalizeDigits(shippingFee)) || 0),
@@ -438,6 +449,7 @@ export const DeveloperSettingsTab: React.FC<{
       vodafoneCashNumber: vodafone.trim() || StoreConfig.VODAFONE_CASH_NUMBER,
       instapayNumber: instapay.trim() || StoreConfig.INSTAPAY_NUMBER,
       storeNoticeBanner: notice.trim() || null,
+      androidAppUrl: normalizedAndroid,
       customCategories,
       categoryLabels
     });
@@ -502,6 +514,40 @@ export const DeveloperSettingsTab: React.FC<{
             className="mt-1 w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-sm"
           />
         </div>
+      </div>
+
+      {/* Android APK Download Link */}
+      <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-extrabold">
+          <Smartphone className="w-4 h-4 text-emerald-400" />
+          <span>رابط تحميل تطبيق الأندرويد (APK)</span>
+        </div>
+
+        <div>
+          <label className="text-[11px] font-bold text-[var(--text-muted)]">
+            رابط ملف APK (يظهر تلقائياً لعملاء الأندرويد في المتجر)
+          </label>
+          <input
+            type="url"
+            dir="ltr"
+            value={androidAppUrl}
+            onChange={(e) => {
+              setAndroidAppUrl(e.target.value);
+              if (androidUrlError) setAndroidUrlError(null);
+            }}
+            placeholder="https://drive.google.com/file/d/... أو رابط MediaFire / GitHub"
+            maxLength={500}
+            className="mt-1 w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-sm text-left"
+          />
+          {androidUrlError && (
+            <p className="mt-1 text-xs font-bold text-rose-400">{androidUrlError}</p>
+          )}
+        </div>
+
+        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+          طريقة الرفع السريعة: ارفع ملف <strong>.apk</strong> على <strong>Google Drive</strong> أو{' '}
+          <strong>MediaFire</strong>، فعّل خيار «أي شخص لديه الرابط» ثم الصق الرابط هنا واضغط حفظ الإعدادات أسفل الصفحة (يتم تحويل رابط Google Drive تلقائياً إلى تحميل مباشر).
+        </p>
       </div>
 
       {/* Categories Manager */}

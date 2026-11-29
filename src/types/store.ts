@@ -80,6 +80,7 @@ export const PAYMENT_METHOD_META: Record<
 
 export function paymentMethodDisplayLabel(raw: string): string {
   if (raw === 'card') return 'بطاقة بنكية (طلب سابق)';
+  if (raw === 'support') return 'خدمة العملاء';
   if (raw in PAYMENT_METHOD_META) {
     return PAYMENT_METHOD_META[raw as PaymentMethod].labelAr;
   }
@@ -278,6 +279,14 @@ export interface SupportTicket {
   updatedAt?: Timestamp | null;
 }
 
+export function isCredentialTopUpGame(gameId?: string | null): boolean {
+  return gameId === 'roblox';
+}
+
+export function isGeneralSupportTicket(ticket: SupportTicket): boolean {
+  return ticket.orderId === 'general_support' || ticket.orderTotal <= 0;
+}
+
 export interface TicketMessage {
   id: string;
   ticketId: string;
@@ -294,6 +303,7 @@ export interface LiveStoreSettings {
   vodafoneCashNumber: string;
   instapayNumber: string;
   storeNoticeBanner?: string | null;
+  androidAppUrl?: string | null;
   categoryLabels: Record<string, string>;
   customCategories: Record<string, string>;
   updatedAt?: Timestamp | null;
@@ -305,9 +315,27 @@ export const DEFAULT_LIVE_STORE_SETTINGS: LiveStoreSettings = {
   vodafoneCashNumber: StoreConfig.VODAFONE_CASH_NUMBER,
   instapayNumber: StoreConfig.INSTAPAY_NUMBER,
   storeNoticeBanner: null,
+  androidAppUrl: null,
   categoryLabels: {},
   customCategories: {}
 };
+
+export function normalizeAndroidAppUrl(raw?: string | null): string | null {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return null;
+  const driveFileMatch = trimmed.match(/https?:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (driveFileMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${driveFileMatch[1]}`;
+  }
+  const driveOpenMatch = trimmed.match(/https?:\/\/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
+  if (driveOpenMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${driveOpenMatch[1]}`;
+  }
+  if (/^(https?:\/\/|\/)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
 
 export function labelForCategoryKey(settings: LiveStoreSettings, key: string): string {
   const customLabel = settings.categoryLabels[key]?.trim();

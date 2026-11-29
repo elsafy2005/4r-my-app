@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Headphones,
   Lock,
   MessageSquare,
   Send,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 import { formatEgp } from '../config/storeConfig';
 import {
+  isGeneralSupportTicket,
   OrderStatus,
   paymentMethodDisplayLabel,
   StoreOrder,
@@ -19,6 +21,13 @@ import {
   ticketStatusFromKey
 } from '../types/store';
 import { TicketStatusChip } from './StoreUiComponents';
+
+const GENERAL_SUBJECT_PRESETS = [
+  'استفسار عن منتج أو سعر',
+  'مشكلة في شحن لعبة أو حساب',
+  'متابعة طلب أو استبدال',
+  'اقتراح أو شكوى'
+];
 
 const SUBJECT_PRESETS = [
   'تأكيد التحويل وتنفيذ الطلب',
@@ -129,6 +138,107 @@ export const CreateOrderTicketModal: React.FC<{
   );
 };
 
+export const CreateGeneralSupportTicketModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  onSubmit: (subject: string, message: string) => Promise<boolean>;
+}> = ({ open, onClose, onSubmit }) => {
+  const [subject, setSubject] = useState(GENERAL_SUBJECT_PRESETS[0]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 sm:p-6 shadow-2xl space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 text-[var(--primary)] flex items-center justify-center shrink-0">
+              <Headphones className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-lg font-extrabold">خدمة العملاء — 4R</h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                تواصل مباشرة مع فريق الدعم لأي استفسار أو مساعدة
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl bg-[var(--bg-card)] text-[var(--text-muted)] cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-[var(--text-muted)]">اختر موضوع الرسالة:</p>
+          <div className="flex flex-wrap gap-1.5">
+            {GENERAL_SUBJECT_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setSubject(preset)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  subject === preset
+                    ? 'bg-cyan-500/15 border-cyan-400 text-cyan-400'
+                    : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-muted)]'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <input
+          type="text"
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+          placeholder="عنوان الرسالة"
+          maxLength={120}
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm focus:outline-none focus:border-[var(--primary)]"
+        />
+
+        <textarea
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder="اكتب استفسارك أو مشكلتك بالتفصيل..."
+          rows={4}
+          maxLength={1000}
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm focus:outline-none focus:border-[var(--primary)]"
+        />
+
+        <button
+          type="button"
+          disabled={busy || subject.trim().length < 2 || message.trim().length < 2}
+          onClick={async () => {
+            setBusy(true);
+            const ok = await onSubmit(subject, message);
+            setBusy(false);
+            if (ok) {
+              setMessage('');
+              onClose();
+            }
+          }}
+          className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm disabled:opacity-50 cursor-pointer"
+        >
+          <Send className="w-4 h-4" />
+          {busy ? 'جاري الإرسال...' : 'إرسال لخدمة العملاء'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const TicketChatModal: React.FC<{
   ticket: SupportTicket | null;
   messages: TicketMessage[];
@@ -158,6 +268,7 @@ export const TicketChatModal: React.FC<{
 
   const status = ticketStatusFromKey(ticket.status);
   const isClosed = status === TicketStatus.CLOSED;
+  const isGeneralSupport = isGeneralSupportTicket(ticket);
 
   return (
     <div
@@ -179,8 +290,13 @@ export const TicketChatModal: React.FC<{
                 </h3>
               </div>
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                {formatEgp(ticket.orderTotal)} • {paymentMethodDisplayLabel(ticket.paymentMethod)}
-                {ticket.customerEmail ? ` • ${ticket.customerEmail}` : ''}
+                {isGeneralSupport
+                  ? `تذكرة خدمة عملاء • محادثة مباشرة مع إدارة 4R${
+                      ticket.customerEmail ? ` • ${ticket.customerEmail}` : ''
+                    }`
+                  : `${formatEgp(ticket.orderTotal)} • ${paymentMethodDisplayLabel(ticket.paymentMethod)}${
+                      ticket.customerEmail ? ` • ${ticket.customerEmail}` : ''
+                    }`}
               </p>
             </div>
             <button
@@ -195,7 +311,7 @@ export const TicketChatModal: React.FC<{
           <div className="flex flex-wrap items-center justify-between gap-2">
             <TicketStatusChip statusKey={ticket.status} />
             <div className="flex items-center gap-2">
-              {isAdminMode && onConfirmOrderPaymentAdmin && (
+              {isAdminMode && !isGeneralSupport && onConfirmOrderPaymentAdmin && (
                 <button
                   type="button"
                   onClick={() => void onConfirmOrderPaymentAdmin(ticket)}

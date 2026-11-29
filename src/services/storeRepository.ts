@@ -74,6 +74,7 @@ export const storeRepository = {
               ? d.instapayNumber
               : DEFAULT_LIVE_STORE_SETTINGS.instapayNumber,
           storeNoticeBanner: typeof d.storeNoticeBanner === 'string' ? d.storeNoticeBanner : null,
+          androidAppUrl: typeof d.androidAppUrl === 'string' ? d.androidAppUrl : null,
           categoryLabels:
             d.categoryLabels && typeof d.categoryLabels === 'object' ? (d.categoryLabels as Record<string, string>) : {},
           customCategories:
@@ -733,6 +734,58 @@ export const storeRepository = {
     }
   },
 
+  async createGeneralSupportTicket(params: {
+    uid: string;
+    subject: string;
+    initialMessage: string;
+    customerEmail?: string | null;
+    customerName?: string | null;
+  }): Promise<string> {
+    const { uid, subject, initialMessage, customerEmail, customerName } = params;
+    const cleanSubject = subject.trim().slice(0, 120);
+    const cleanMsg = initialMessage.trim().slice(0, 1000);
+    const ticketRef = doc(collection(db, 'users', uid, 'tickets'));
+    const msgRef = doc(collection(db, 'users', uid, 'tickets', ticketRef.id, 'messages'));
+
+    const ticketPayload: Record<string, unknown> = {
+      userId: uid,
+      orderId: 'general_support',
+      orderNumber: 'خدمة العملاء',
+      orderTotal: 0,
+      paymentMethod: 'support',
+      subject: cleanSubject,
+      status: TicketStatus.OPEN,
+      lastMessage: cleanMsg.slice(0, 500),
+      unreadForAdmin: true,
+      unreadForCustomer: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+    const optEmail = nonEmptyOrUndefined(customerEmail, 120);
+    if (optEmail) ticketPayload.customerEmail = optEmail;
+    const optName = nonEmptyOrUndefined(customerName, 80);
+    if (optName) ticketPayload.customerName = optName;
+
+    const msgPayload = {
+      ticketId: ticketRef.id,
+      senderId: uid,
+      senderRole: TicketSenderRole.CUSTOMER,
+      senderName: (optName || 'عميل 4R').slice(0, 80),
+      body: cleanMsg,
+      createdAt: serverTimestamp()
+    };
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(ticketRef, ticketPayload);
+      batch.set(msgRef, msgPayload);
+      await batch.commit();
+      return ticketRef.id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${uid}/tickets/${ticketRef.id}`);
+    }
+  },
+
   async sendTicketMessage(params: {
     customerUid: string;
     ticketId: string;
@@ -922,6 +975,8 @@ export const storeRepository = {
     };
     const optNotice = nonEmptyOrUndefined(settings.storeNoticeBanner, 180);
     if (optNotice) payload.storeNoticeBanner = optNotice;
+    const optAndroidUrl = nonEmptyOrUndefined(settings.androidAppUrl, 500);
+    if (optAndroidUrl) payload.androidAppUrl = optAndroidUrl;
     try {
       await setDoc(doc(db, 'store_settings', 'main'), payload);
     } catch (err) {

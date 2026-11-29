@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   Check,
+  Eye,
+  EyeOff,
   Gamepad2,
   ShoppingBag,
   ShoppingCart,
@@ -10,7 +12,7 @@ import {
 } from 'lucide-react';
 import { formatEgp } from '../config/storeConfig';
 import { useStore } from '../context/StoreContext';
-import { StoreCategory } from '../types/store';
+import { isCredentialTopUpGame, StoreCategory } from '../types/store';
 import { StoreCatalogImage } from '../components/StoreUiComponents';
 
 export const GameTopUpScreen: React.FC = () => {
@@ -34,6 +36,7 @@ export const GameTopUpScreen: React.FC = () => {
   const [playerId, setPlayerId] = useState('');
   const [serverZone, setServerZone] = useState('');
   const [saveAccount, setSaveAccount] = useState(true);
+  const [showRobloxPassword, setShowRobloxPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const gameSavedAccounts = useMemo(
@@ -43,6 +46,7 @@ export const GameTopUpScreen: React.FC = () => {
 
   useEffect(() => {
     if (!selectedGame) return;
+    setShowRobloxPassword(false);
     const popular = selectedGame.packages.find((p) => p.popular) || selectedGame.packages[0];
     setSelectedPkgId(popular?.id ?? '');
     const firstSaved = savedAccounts.find((a) => a.gameId === selectedGame.id);
@@ -63,6 +67,7 @@ export const GameTopUpScreen: React.FC = () => {
     );
   }
 
+  const isCredentialGame = isCredentialTopUpGame(selectedGame.id);
   const selectedPkg =
     selectedGame.packages.find((p) => p.id === selectedPkgId) || selectedGame.packages[0] || null;
 
@@ -179,7 +184,11 @@ export const GameTopUpScreen: React.FC = () => {
                 >
                   {acc.nickname ? `${acc.nickname}: ` : ''}
                   {acc.playerId}
-                  {acc.serverZone ? ` (${acc.serverZone})` : ''}
+                  {acc.serverZone
+                    ? isCredentialGame
+                      ? ' (••••••)'
+                      : ` (${acc.serverZone})`
+                    : ''}
                 </button>
               );
             })}
@@ -187,9 +196,13 @@ export const GameTopUpScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Player ID Inputs */}
+      {/* Player ID / Credentials Inputs */}
       <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-3">
-        <label className="block text-xs font-extrabold">بيانات الحساب داخل اللعبة</label>
+        <label className="block text-xs font-extrabold">
+          {isCredentialGame
+            ? 'بيانات حساب Roblox (اسم المستخدم وكلمة المرور)'
+            : 'بيانات الحساب داخل اللعبة'}
+        </label>
         <div className={`grid gap-3 ${selectedGame.requiresServerZone ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
           <input
             type="text"
@@ -197,18 +210,40 @@ export const GameTopUpScreen: React.FC = () => {
             onChange={(e) => setPlayerId(e.target.value)}
             placeholder={selectedGame.idPlaceholderAr}
             maxLength={40}
+            autoComplete={isCredentialGame ? 'username' : 'off'}
             className="w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3.5 py-3 text-sm focus:outline-none focus:border-[var(--primary)]"
           />
-          {selectedGame.requiresServerZone && (
-            <input
-              type="text"
-              value={serverZone}
-              onChange={(e) => setServerZone(e.target.value)}
-              placeholder={selectedGame.zonePlaceholderAr}
-              maxLength={40}
-              className="w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3.5 py-3 text-sm focus:outline-none focus:border-[var(--primary)]"
-            />
-          )}
+          {selectedGame.requiresServerZone &&
+            (isCredentialGame ? (
+              <div className="relative">
+                <input
+                  type={showRobloxPassword ? 'text' : 'password'}
+                  value={serverZone}
+                  onChange={(e) => setServerZone(e.target.value)}
+                  placeholder={selectedGame.zonePlaceholderAr}
+                  maxLength={40}
+                  autoComplete="off"
+                  className="w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] pr-3.5 pl-11 py-3 text-sm focus:outline-none focus:border-[var(--primary)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRobloxPassword((prev) => !prev)}
+                  aria-label={showRobloxPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                  className="absolute inset-y-0 left-0 px-3 flex items-center text-[var(--text-muted)] hover:text-[var(--primary)] cursor-pointer"
+                >
+                  {showRobloxPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={serverZone}
+                onChange={(e) => setServerZone(e.target.value)}
+                placeholder={selectedGame.zonePlaceholderAr}
+                maxLength={40}
+                className="w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3.5 py-3 text-sm focus:outline-none focus:border-[var(--primary)]"
+              />
+            ))}
         </div>
 
         {isSignedIn && (
@@ -219,7 +254,11 @@ export const GameTopUpScreen: React.FC = () => {
               onChange={(e) => setSaveAccount(e.target.checked)}
               className="w-4 h-4 accent-cyan-400"
             />
-            <span>حفظ معرّف اللاعب في حسابي للشحن السريع لاحقاً</span>
+            <span>
+              {isCredentialGame
+                ? 'حفظ بيانات الحساب في حسابي للشحن السريع لاحقاً'
+                : 'حفظ معرّف اللاعب في حسابي للشحن السريع لاحقاً'}
+            </span>
           </label>
         )}
       </div>
