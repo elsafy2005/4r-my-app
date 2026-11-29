@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, PlusSquare, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { STORE_ASSET_IMAGES } from '../data/storeCatalog';
 
 interface Props {
   compact?: boolean;
@@ -65,7 +66,7 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false }) => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <img
-                  src="/apple-touch-icon.png"
+                  src={STORE_ASSET_IMAGES.appLogo}
                   alt="4R"
                   className="w-12 h-12 rounded-2xl object-cover border border-[var(--border-color)]"
                 />

@@ -1,7 +1,7 @@
 import { GameTopUpTitle, ProductItem, StoreCategory } from '../types/store';
 
 export const STORE_ASSET_IMAGES = {
-  appLogo: '/assets/images/app_icon_emblem.jpg',
+  appLogo: '/assets/aistudio/186d8f8a-e53c-44c2-9b90-c19b21b29436_a8084efe.webp',
   heroBanner: '/assets/images/img_hero_banner.jpg',
   accessoriesBanner: '/assets/images/img_accessories_showcase.jpg',
   gamingBanner: '/assets/images/img_gaming_topup.jpg'
