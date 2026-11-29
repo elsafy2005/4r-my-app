@@ -141,7 +141,7 @@ export const OrdersProfileScreen: React.FC = () => {
           {standaloneIOS && (
             <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 leading-relaxed text-right space-y-2.5">
               <p>
-                نظام الآيفون يعزل بيانات أيقونة الشاشة الرئيسية عن متصفح Safari؛ لذلك تسجيل الدخول في Safari لا ينتقل تلقائياً للأيقونة. افتح المتجر في متصفح Safari مباشرة للاستمتاع بحسابك المحفوظ.
+                هذه الأيقونة مضافة بوضع معزول قديم على الآيفون لا يدعم عودة تسجيل دخول Google. احذف الأيقونة القديمة من الشاشة الرئيسية ثم افتح المتجر في <strong>Safari</strong> وأعد إضافته للشاشة الرئيسية لتعمل الأيقونة الجديدة بحسابك المسجل تلقائياً.
               </p>
               <button
                 type="button"

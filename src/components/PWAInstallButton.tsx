@@ -72,7 +72,7 @@ export const PWAInstallButton: React.FC<Props> = ({ compact = false }) => {
                 <div>
                   <h3 className="text-lg font-extrabold">تثبيت متجر 4R على الآيفون</h3>
                   <p className="text-xs text-[var(--text-muted)]">
-                    يعمل كتطبيق كامل الشاشة على iPhone وأندرويد
+                    وصول سريع من الشاشة الرئيسية مع حفظ تسجيل دخولك
                   </p>
                 </div>
               </div>

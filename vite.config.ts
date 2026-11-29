@@ -25,7 +25,7 @@ export default defineConfig({
         description: 'متجر 4R لبيع إكسسوارات الموبايل وشحن الألعاب',
         theme_color: '#0A101F',
         background_color: '#0A101F',
-        display: 'standalone',
+        display: 'minimal-ui',
         orientation: 'portrait-primary',
         dir: 'rtl',
         lang: 'ar',
