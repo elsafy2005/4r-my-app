@@ -169,6 +169,10 @@ function buildGoogleHandlerUrl(eventId: string, appName: string, languageCode?: 
 }
 
 class SyncWindowPopupResolver extends BaseResolver {
+  override get _shouldInitProactively(): boolean {
+    return false;
+  }
+
   override async _initialize(authInternal: unknown): Promise<unknown> {
     const win = pendingPopupState?.win ?? null;
     let pollTimer: number | undefined;
@@ -261,6 +265,13 @@ function createAuth() {
       ]
     });
     authInstance.languageCode = 'ar';
+    if (typeof window !== 'undefined' && !isIOSStandalonePWA()) {
+      window.setTimeout(() => {
+        const resolver = (authInstance as unknown as { _popupRedirectResolver?: ResolverInstanceLike })
+          ._popupRedirectResolver;
+        void resolver?._initialize?.(authInstance).catch(() => {});
+      }, 50);
+    }
     return authInstance;
   } catch {
     const authInstance = getAuth(app);
@@ -291,6 +302,12 @@ let activeSignInPromise: Promise<void> | null = null;
 export function signInWithGoogle(): Promise<void> {
   if (activeSignInPromise) {
     return activeSignInPromise;
+  }
+
+  if (isIOSStandalonePWA()) {
+    return Promise.reject(
+      createAuthError('auth/ios-standalone-unsupported', 'iOS standalone PWA isolates auth popups')
+    );
   }
 
   // Open the real Firebase Auth handler URL synchronously inside the user tap
@@ -358,6 +375,9 @@ export function formatAuthErrorAr(error: unknown): string | null {
 
   if (combined.includes('popup-closed-by-user') || combined.includes('cancelled-popup-request')) {
     return null;
+  }
+  if (combined.includes('ios-standalone-unsupported')) {
+    return 'أيقونة الشاشة الرئيسية على الآيفون معزولة عن متصفح Safari ولا تستقبل عودة تسجيل الدخول من Google. افتح المتجر في Safari مباشرة وسجّل دخولك هناك.';
   }
   if (combined.includes('popup-blocked')) {
     return 'متصفح الآيفون منع نافذة تسجيل الدخول — اضغط السماح (Allow) عند ظهور التنبيه أو فعّل النوافذ المنبثقة في إعدادات Safari';

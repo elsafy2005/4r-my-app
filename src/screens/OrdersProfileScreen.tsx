@@ -1,7 +1,9 @@
 import React, { useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  Check,
   CheckCircle2,
+  Copy,
   Gamepad2,
   Heart,
   LogIn,
@@ -66,6 +68,17 @@ export const OrdersProfileScreen: React.FC = () => {
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [ticketOrder, setTicketOrder] = useState<StoreOrder | null>(null);
   const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
+  const [copiedSafariUrl, setCopiedSafariUrl] = useState(false);
+
+  const handleCopySafariUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedSafariUrl(true);
+      window.setTimeout(() => setCopiedSafariUrl(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const avatarTapCountRef = useRef(0);
   const avatarLastTapRef = useRef(0);
@@ -126,8 +139,27 @@ export const OrdersProfileScreen: React.FC = () => {
             </div>
           )}
           {standaloneIOS && (
-            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 leading-relaxed text-right">
-              إذا كنت تفتح المتجر من أيقونة الشاشة الرئيسية على الآيفون ولم يكتمل تسجيل الدخول، افتح الرابط أولاً في متصفح Safari وسجّل دخولك هناك.
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-200 leading-relaxed text-right space-y-2.5">
+              <p>
+                نظام الآيفون يعزل بيانات أيقونة الشاشة الرئيسية عن متصفح Safari؛ لذلك تسجيل الدخول في Safari لا ينتقل تلقائياً للأيقونة. افتح المتجر في متصفح Safari مباشرة للاستمتاع بحسابك المحفوظ.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleCopySafariUrl()}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 px-3 py-2 font-bold text-amber-100 hover:bg-amber-500/30 transition cursor-pointer"
+              >
+                {copiedSafariUrl ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span>تم نسخ الرابط — الصقه في Safari</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>نسخ رابط المتجر لفتحه في Safari</span>
+                  </>
+                )}
+              </button>
             </div>
           )}
           <div className="flex justify-center">
