@@ -47,6 +47,7 @@ const AppShell: React.FC = () => {
   const {
     activeTab,
     setActiveTab,
+    setSelectedCategoryKey,
     cartTotalUnits,
     announcementsSheetOpen,
     setAnnouncementsSheetOpen,
@@ -54,6 +55,9 @@ const AppShell: React.FC = () => {
     markAllAnnouncementsSeen,
     applyPromoCode,
     setSelectedGameId,
+    storeSettings,
+    orders,
+    adminOrders,
     guestSignInReason,
     dismissGuestSignIn,
     handleGoogleSignIn,
@@ -198,6 +202,7 @@ const AppShell: React.FC = () => {
           <StoreAnnouncementsModal
             open={announcementsSheetOpen}
             announcements={activeAnnouncements}
+            storeSettings={storeSettings}
             onClose={() => setAnnouncementsSheetOpen(false)}
             onMarkAllSeen={markAllAnnouncementsSeen}
             onApplyPromo={(code) => {
@@ -208,6 +213,10 @@ const AppShell: React.FC = () => {
               setSelectedGameId(gameId);
               setActiveTab('topup');
             }}
+            onNavigateCategory={(catKey) => {
+              setSelectedCategoryKey(catKey);
+              setActiveTab('store');
+            }}
           />
         </Suspense>
       )}
@@ -216,6 +225,11 @@ const AppShell: React.FC = () => {
         <Suspense fallback={null}>
           <TicketChatModal
             ticket={activeTicketForChat}
+            linkedOrder={
+              (activeTicketIsAdminMode ? adminOrders : orders).find(
+                (o) => o.id === activeTicketForChat.orderId
+              ) ?? null
+            }
             messages={activeTicketMessages}
             isAdminMode={activeTicketIsAdminMode}
             onClose={closeTicketChat}
@@ -224,6 +238,15 @@ const AppShell: React.FC = () => {
             onConfirmOrderPaymentAdmin={
               activeTicketIsAdminMode
                 ? async (t) => {
+                    const matched = adminOrders.find((o) => o.id === t.orderId);
+                    if (
+                      matched &&
+                      (matched.status === OrderStatus.COMPLETED ||
+                        matched.status === OrderStatus.CANCELLED)
+                    ) {
+                      showMessage('لا يمكن تعديل طلب مكتمل أو ملغي');
+                      return;
+                    }
                     await storeRepository.updateOrderStatusAdmin(
                       t.userId,
                       t.orderId,

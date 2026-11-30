@@ -1,28 +1,34 @@
 import React, { useEffect } from 'react';
-import { Bell, Copy, Gamepad2, Pin, Sparkles, Tag, X } from 'lucide-react';
+import { Bell, Copy, Gamepad2, Pin, Sparkles, Tag, Tags, X } from 'lucide-react';
 import {
   ANNOUNCEMENT_KIND_LABELS,
   AnnouncementKind,
   announcementKindFromKey,
+  labelForCategoryKey,
+  LiveStoreSettings,
   StoreAnnouncement
 } from '../types/store';
 
 interface Props {
   open: boolean;
   announcements: StoreAnnouncement[];
+  storeSettings: LiveStoreSettings;
   onClose: () => void;
   onMarkAllSeen: () => void;
   onApplyPromo: (code: string) => void;
   onNavigateGame: (gameId: string) => void;
+  onNavigateCategory: (categoryKey: string) => void;
 }
 
 export const StoreAnnouncementsModal: React.FC<Props> = ({
   open,
   announcements,
+  storeSettings,
   onClose,
   onMarkAllSeen,
   onApplyPromo,
-  onNavigateGame
+  onNavigateGame,
+  onNavigateCategory
 }) => {
   useEffect(() => {
     if (open) {
@@ -108,7 +114,7 @@ export const StoreAnnouncementsModal: React.FC<Props> = ({
                     </p>
                   </div>
 
-                  {(ann.promoCode || ann.targetGameId) && (
+                  {(ann.promoCode || ann.targetGameId || ann.targetCategoryKey) && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {ann.promoCode && (
                         <button
@@ -135,6 +141,19 @@ export const StoreAnnouncementsModal: React.FC<Props> = ({
                         >
                           <Gamepad2 className="w-3.5 h-3.5" />
                           انتقال لشحن اللعبة
+                        </button>
+                      )}
+                      {ann.targetCategoryKey && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onNavigateCategory(ann.targetCategoryKey!);
+                            onClose();
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-bold hover:bg-emerald-500/25 cursor-pointer"
+                        >
+                          <Tags className="w-3.5 h-3.5" />
+                          تصفح قسم: {labelForCategoryKey(storeSettings, ann.targetCategoryKey)}
                         </button>
                       )}
                     </div>

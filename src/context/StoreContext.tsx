@@ -23,6 +23,7 @@ import {
   StoreCategory,
   StoreOrder,
   StorePromoCode,
+  StoreUiSlots,
   SupportTicket,
   TicketMessage,
   TicketSenderRole,
@@ -669,6 +670,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     remoteCatalogItems
       .filter((i) => i.itemKind === 'ui_banner' && i.active)
       .forEach((i) => {
+        if (i.id === StoreUiSlots.STORE_LOGO && i.titleAr !== 'شعار المتجر الرسمي 4R') {
+          return;
+        }
         map[i.id] = i;
       });
     return map;
@@ -677,12 +681,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const availablePromoRules = useMemo<PromoRule[]>(() => {
     const map = new Map<string, PromoRule>();
     StoreConfig.PROMO_RULES.forEach((r) => map.set(r.code.toUpperCase(), r));
-    storePromos
-      .filter((p) => p.active)
-      .forEach((p) => {
+    storePromos.forEach((p) => {
+      const code = p.code.trim().toUpperCase();
+      if (!p.active) {
+        map.delete(code);
+      } else {
         const rule = promoCodeToRule(p);
         map.set(rule.code, rule);
-      });
+      }
+    });
     return Array.from(map.values());
   }, [storePromos]);
 

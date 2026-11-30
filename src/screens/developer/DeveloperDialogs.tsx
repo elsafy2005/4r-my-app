@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ImagePlus, Lock, Trash2, X } from 'lucide-react';
 import { StoreConfig } from '../../config/storeConfig';
 import {
@@ -10,7 +10,8 @@ import {
   StoreAnnouncement,
   StoreCategory,
   StorePromoCode,
-  allAccessoryCategoryEntries
+  allAccessoryCategoryEntries,
+  allStoreFilterEntries
 } from '../../types/store';
 import { encodePickedImageFileToDataUri } from '../../utils/imageUtils';
 
@@ -116,7 +117,7 @@ export const CatalogItemEditorModal: React.FC<{
       originalPriceEgp:
         Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
       badgeAr: badgeAr.trim() || null,
-      imageData: isAccessory ? imageData.trim() || null : null,
+      imageData: imageData.trim() || null,
       featuredDeal,
       warrantyMonths: isAccessory && (hasWarranty || categoryKey === StoreCategory.WARRANTY) ? 12 : 0,
       requiresServerZone: false,
@@ -148,60 +149,59 @@ export const CatalogItemEditorModal: React.FC<{
           </button>
         </div>
 
-        {isAccessory ? (
-          <>
-            {imageData && (
-              <img src={imageData} alt={titleAr} className="w-full h-32 object-cover rounded-2xl" />
-            )}
-            <div className="flex items-center gap-2">
-              <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2.5 text-xs font-bold cursor-pointer hover:border-[var(--primary)]">
-                <ImagePlus className="w-4 h-4" />
-                {processingImg ? 'جاري التحميل...' : 'اختيار صورة من الجهاز'}
-                <input type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
-              </label>
-              {imageData && (
-                <button
-                  type="button"
-                  onClick={() => setImageData('')}
-                  className="p-2.5 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-            {!imageData.startsWith('data:image') && (
-              <input
-                type="url"
-                value={imageData}
-                onChange={(e) => setImageData(e.target.value)}
-                placeholder="أو رابط الصورة (https://...)"
-                className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs"
-              />
-            )}
+        {imageData && (
+          <img src={imageData} alt={titleAr} className="w-full h-32 object-cover rounded-2xl" />
+        )}
+        <div className="flex items-center gap-2">
+          <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2.5 text-xs font-bold cursor-pointer hover:border-[var(--primary)]">
+            <ImagePlus className="w-4 h-4" />
+            {processingImg ? 'جاري التحميل...' : 'اختيار صورة من الجهاز'}
+            <input type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
+          </label>
+          {imageData && (
+            <button
+              type="button"
+              onClick={() => setImageData('')}
+              className="p-2.5 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+        {!imageData.startsWith('data:image') && (
+          <input
+            type="url"
+            dir="ltr"
+            value={imageData}
+            onChange={(e) => setImageData(e.target.value)}
+            placeholder="أو رابط الصورة (https://...)"
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs text-left"
+          />
+        )}
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[var(--text-muted)]">الصنف:</label>
-              <div className="flex flex-wrap gap-1.5">
-                {editableCats.map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      setCategoryKey(key);
-                      if (key === StoreCategory.WARRANTY) setHasWarranty(true);
-                    }}
-                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                      categoryKey === key
-                        ? 'bg-[var(--primary)] text-slate-950 border-transparent'
-                        : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+        {isAccessory ? (
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-[var(--text-muted)]">الصنف:</label>
+            <div className="flex flex-wrap gap-1.5">
+              {editableCats.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setCategoryKey(key);
+                    if (key === StoreCategory.WARRANTY) setHasWarranty(true);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                    categoryKey === key
+                      ? 'bg-[var(--primary)] text-slate-950 border-transparent'
+                      : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          </>
+          </div>
         ) : (
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-[var(--text-muted)]">اللعبة:</label>
@@ -436,6 +436,16 @@ export const GameTitleEditorModal: React.FC<{
             </button>
           )}
         </div>
+        {!imageData.startsWith('data:image') && (
+          <input
+            type="url"
+            dir="ltr"
+            value={imageData}
+            onChange={(e) => setImageData(e.target.value)}
+            placeholder="أو رابط صورة اللعبة (https://...)"
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs text-left"
+          />
+        )}
 
         <input
           type="text"
@@ -605,6 +615,16 @@ export const FlashOfferEditorModal: React.FC<{
             </button>
           )}
         </div>
+        {!imageData.startsWith('data:image') && (
+          <input
+            type="url"
+            dir="ltr"
+            value={imageData}
+            onChange={(e) => setImageData(e.target.value)}
+            placeholder="أو رابط صورة العرض (https://...)"
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs text-left"
+          />
+        )}
         <input
           type="text"
           value={title}
@@ -830,20 +850,25 @@ export const AnnouncementEditorModal: React.FC<{
   open: boolean;
   existing: StoreAnnouncement | null;
   games: GameTopUpTitle[];
+  storeSettings: LiveStoreSettings;
   onClose: () => void;
   onSave: (id: string, ann: StoreAnnouncement, isEdit: boolean) => Promise<void>;
-}> = ({ open, existing, games, onClose, onSave }) => {
+}> = ({ open, existing, games, storeSettings, onClose, onSave }) => {
   const [title, setTitle] = useState(existing?.titleAr ?? '');
   const [body, setBody] = useState(existing?.bodyAr ?? '');
   const [kind, setKind] = useState(existing?.kind ?? AnnouncementKind.OFFER);
   const [promoCode, setPromoCode] = useState(existing?.promoCode ?? '');
   const [targetGameId, setTargetGameId] = useState(existing?.targetGameId ?? '');
+  const [targetCategoryKey, setTargetCategoryKey] = useState(existing?.targetCategoryKey ?? '');
   const [imageData, setImageData] = useState(existing?.imageData ?? '');
   const [pinned, setPinned] = useState(existing?.pinned ?? true);
+  const [active, setActive] = useState(existing?.active ?? true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   if (!open) return null;
+
+  const filterCategories = allStoreFilterEntries(storeSettings);
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -869,9 +894,10 @@ export const AnnouncementEditorModal: React.FC<{
         kind,
         promoCode: promoCode.trim() || null,
         targetGameId: targetGameId.trim() || null,
+        targetCategoryKey: targetCategoryKey.trim() || null,
         imageData: imageData.trim() || null,
         pinned,
-        active: existing?.active ?? true,
+        active,
         createdAt: existing?.createdAt
       },
       Boolean(existing)
@@ -943,10 +969,27 @@ export const AnnouncementEditorModal: React.FC<{
           <option value="">بدون توجيه للعبة</option>
           {games.map((g) => (
             <option key={g.id} value={g.id}>
-              توجيه لصفحة: {g.nameAr}
+              توجيه لصفحة اللعبة: {g.nameAr}
             </option>
           ))}
         </select>
+
+        <select
+          value={targetCategoryKey}
+          onChange={(e) => setTargetCategoryKey(e.target.value)}
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs"
+        >
+          <option value="">بدون توجيه لقسم منتجات</option>
+          {filterCategories.map(([key, label]) => (
+            <option key={key} value={key}>
+              توجيه لقسم: {label}
+            </option>
+          ))}
+        </select>
+
+        {imageData && (
+          <img src={imageData} alt={title} className="w-full h-28 object-cover rounded-xl" />
+        )}
 
         <div className="flex items-center gap-2">
           <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2 text-xs font-bold cursor-pointer">
@@ -960,16 +1003,37 @@ export const AnnouncementEditorModal: React.FC<{
             </button>
           )}
         </div>
-
-        <label className="flex items-center gap-2 text-xs cursor-pointer">
+        {!imageData.startsWith('data:image') && (
           <input
-            type="checkbox"
-            checked={pinned}
-            onChange={(e) => setPinned(e.target.checked)}
-            className="w-4 h-4 accent-cyan-400"
+            type="url"
+            dir="ltr"
+            value={imageData}
+            onChange={(e) => setImageData(e.target.value)}
+            placeholder="أو رابط صورة الإشعار (https://...)"
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-xs text-left"
           />
-          <span>تثبيت الإشعار أعلى صفحة المتجر</span>
-        </label>
+        )}
+
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pinned}
+              onChange={(e) => setPinned(e.target.checked)}
+              className="w-4 h-4 accent-cyan-400"
+            />
+            <span>تثبيت الإشعار أعلى صفحة المتجر</span>
+          </label>
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={active}
+              onChange={(e) => setActive(e.target.checked)}
+              className="w-4 h-4 accent-emerald-500"
+            />
+            <span>نشط ومفعّل للظهور للعملاء</span>
+          </label>
+        </div>
 
         {errorMsg && <p className="text-xs font-bold text-rose-400">{errorMsg}</p>}
         <button
@@ -996,6 +1060,15 @@ export const ChangeDeveloperAuthModal: React.FC<{
   const [confirm, setConfirm] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setUsername(currentUsername);
+      setPassword('');
+      setConfirm('');
+      setErrorMsg(null);
+    }
+  }, [open, currentUsername]);
 
   if (!open) return null;
 

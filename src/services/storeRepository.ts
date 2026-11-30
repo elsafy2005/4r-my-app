@@ -3,6 +3,7 @@ import {
   collection,
   collectionGroup,
   deleteDoc,
+  deleteField,
   doc,
   getDocs,
   onSnapshot,
@@ -952,16 +953,25 @@ export const storeRepository = {
     adminNote?: string | null
   ): Promise<void> {
     const path = `users/${customerUid}/warranty_requests/${requestId}`;
+    const optNote = nonEmptyOrUndefined(adminNote, 300);
     const payload: Record<string, unknown> = {
       status: newStatus,
+      adminNote: optNote ?? deleteField(),
       updatedAt: serverTimestamp()
     };
-    const optNote = nonEmptyOrUndefined(adminNote, 300);
-    if (optNote) payload.adminNote = optNote;
     try {
       await updateDoc(doc(db, 'users', customerUid, 'warranty_requests', requestId), payload);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  },
+
+  async deleteWarrantyRequestAdmin(customerUid: string, requestId: string): Promise<void> {
+    const path = `users/${customerUid}/warranty_requests/${requestId}`;
+    try {
+      await deleteDoc(doc(db, 'users', customerUid, 'warranty_requests', requestId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
     }
   },
 

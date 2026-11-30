@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Copy,
   Headphones,
   Lock,
   MessageSquare,
@@ -12,6 +13,7 @@ import { formatEgp } from '../config/storeConfig';
 import {
   isGeneralSupportTicket,
   OrderStatus,
+  orderStatusFromKey,
   paymentMethodDisplayLabel,
   StoreOrder,
   SupportTicket,
@@ -20,7 +22,7 @@ import {
   TicketStatus,
   ticketStatusFromKey
 } from '../types/store';
-import { TicketStatusChip } from './StoreUiComponents';
+import { OrderStatusChip, TicketStatusChip } from './StoreUiComponents';
 
 const GENERAL_SUBJECT_PRESETS = [
   'استفسار عن منتج أو سعر',
@@ -241,6 +243,7 @@ export const CreateGeneralSupportTicketModal: React.FC<{
 
 export const TicketChatModal: React.FC<{
   ticket: SupportTicket | null;
+  linkedOrder?: StoreOrder | null;
   messages: TicketMessage[];
   isAdminMode: boolean;
   onClose: () => void;
@@ -249,6 +252,7 @@ export const TicketChatModal: React.FC<{
   onConfirmOrderPaymentAdmin?: (ticket: SupportTicket) => Promise<void>;
 }> = ({
   ticket,
+  linkedOrder,
   messages,
   isAdminMode,
   onClose,
@@ -269,6 +273,15 @@ export const TicketChatModal: React.FC<{
   const status = ticketStatusFromKey(ticket.status);
   const isClosed = status === TicketStatus.CLOSED;
   const isGeneralSupport = isGeneralSupportTicket(ticket);
+  const linkedStatus = linkedOrder ? orderStatusFromKey(linkedOrder.status) : null;
+  const canConfirmLinkedOrder =
+    isAdminMode &&
+    !isGeneralSupport &&
+    Boolean(onConfirmOrderPaymentAdmin) &&
+    (!linkedOrder ||
+      (!linkedOrder.paymentVerified &&
+        linkedStatus !== OrderStatus.COMPLETED &&
+        linkedStatus !== OrderStatus.CANCELLED));
 
   return (
     <div
@@ -308,10 +321,38 @@ export const TicketChatModal: React.FC<{
             </button>
           </div>
 
+          {isAdminMode && linkedOrder && (
+            <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-2.5 text-[11px] space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold truncate">{linkedOrder.itemsSummary}</span>
+                <OrderStatusChip statusKey={linkedOrder.status} />
+              </div>
+              {linkedOrder.payerPhone && (
+                <p className="text-[var(--text-muted)]">
+                  رقم التحويل: <strong className="text-[var(--text-main)]">{linkedOrder.payerPhone}</strong>
+                  {linkedOrder.transferredAmount ? ` (${formatEgp(linkedOrder.transferredAmount)})` : ''}
+                </p>
+              )}
+              {linkedOrder.topUpDetails && (
+                <div className="flex items-center justify-between gap-2 text-amber-400 font-bold">
+                  <span className="truncate">بيانات الشحن: {linkedOrder.topUpDetails}</span>
+                  <button
+                    type="button"
+                    onClick={() => void navigator.clipboard?.writeText(linkedOrder.topUpDetails ?? '')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 shrink-0 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" />
+                    نسخ
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <TicketStatusChip statusKey={ticket.status} />
             <div className="flex items-center gap-2">
-              {isAdminMode && !isGeneralSupport && onConfirmOrderPaymentAdmin && (
+              {canConfirmLinkedOrder && onConfirmOrderPaymentAdmin && (
                 <button
                   type="button"
                   onClick={() => void onConfirmOrderPaymentAdmin(ticket)}

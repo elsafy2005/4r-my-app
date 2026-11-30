@@ -3,9 +3,12 @@ import {
   Bell,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   Flame,
   Image as ImageIcon,
   Lock,
+  Pin,
   Plus,
   RotateCcw,
   Save,
@@ -19,15 +22,23 @@ import { formatEgp, StoreConfig } from '../../config/storeConfig';
 import { STORE_ASSET_IMAGES } from '../../data/storeCatalog';
 import {
   allStoreFilterEntries,
+  ANNOUNCEMENT_KIND_LABELS,
+  announcementKindFromKey,
   GameTopUpTitle,
+  labelForCategoryKey,
   LiveStoreSettings,
   normalizeAndroidAppUrl,
   OrderStatus,
   RemoteCatalogItem,
+  ReplacementStatus,
   StoreAnnouncement,
+  StoreCategory,
   StoreOrder,
   StorePromoCode,
-  StoreUiSlots
+  StoreUiSlots,
+  SupportTicket,
+  TicketStatus,
+  WarrantyReplacementRequest
 } from '../../types/store';
 import { encodePickedImageFileToDataUri } from '../../utils/imageUtils';
 import {
@@ -39,10 +50,13 @@ import {
 
 export const DeveloperMarketingTab: React.FC<{
   orders: StoreOrder[];
+  tickets: SupportTicket[];
+  warrantyRequests: WarrantyReplacementRequest[];
   remoteCatalogItems: RemoteCatalogItem[];
   promos: StorePromoCode[];
   announcements: StoreAnnouncement[];
   games: GameTopUpTitle[];
+  storeSettings: LiveStoreSettings;
   onSaveFlashOffer: (id: string, item: RemoteCatalogItem) => Promise<void>;
   onDeleteCatalogItem: (id: string) => Promise<void>;
   onSavePromo: (id: string, promo: StorePromoCode) => Promise<void>;
@@ -51,10 +65,13 @@ export const DeveloperMarketingTab: React.FC<{
   onDeleteAnnouncement: (id: string) => Promise<void>;
 }> = ({
   orders,
+  tickets,
+  warrantyRequests,
   remoteCatalogItems,
   promos,
   announcements,
   games,
+  storeSettings,
   onSaveFlashOffer,
   onDeleteCatalogItem,
   onSavePromo,
@@ -76,29 +93,74 @@ export const DeveloperMarketingTab: React.FC<{
     [remoteCatalogItems]
   );
 
-  const confirmedRevenue = useMemo(
-    () =>
-      orders
-        .filter(
-          (o) =>
-            o.status === OrderStatus.COMPLETED ||
-            o.status === OrderStatus.PROCESSING ||
-            o.paymentVerified
-        )
-        .reduce((acc, o) => acc + o.totalAmount, 0),
-    [orders]
-  );
+  const builtInFallbackPromos = useMemo(() => {
+    const existingCodes = new Set(promos.map((p) => p.code.trim().toUpperCase()));
+    return StoreConfig.PROMO_RULES.filter((r) => !existingCodes.has(r.code.trim().toUpperCase()));
+  }, [promos]);
+
+  const stats = useMemo(() => {
+    const confirmedRevenue = orders
+      .filter(
+        (o) =>
+          o.status === OrderStatus.COMPLETED ||
+          o.status === OrderStatus.PROCESSING ||
+          o.paymentVerified
+      )
+      .reduce((acc, o) => acc + o.totalAmount, 0);
+    const awaitingCount = orders.filter(
+      (o) =>
+        o.status === OrderStatus.AWAITING_PAYMENT_REVIEW || o.status === OrderStatus.PENDING
+    ).length;
+    const processingCount = orders.filter((o) => o.status === OrderStatus.PROCESSING).length;
+    const completedCount = orders.filter((o) => o.status === OrderStatus.COMPLETED).length;
+    const openTicketsCount = tickets.filter((t) => t.status !== TicketStatus.CLOSED).length;
+    const pendingWarrantyCount = warrantyRequests.filter(
+      (w) => w.status === ReplacementStatus.PENDING
+    ).length;
+    return {
+      confirmedRevenue,
+      totalOrders: orders.length,
+      awaitingCount,
+      processingCount,
+      completedCount,
+      openTicketsCount,
+      pendingWarrantyCount
+    };
+  }, [orders, tickets, warrantyRequests]);
 
   return (
     <div className="space-y-6">
-      {/* Revenue KPI */}
-      <div className="rounded-2xl bg-gradient-to-l from-emerald-500/20 to-cyan-500/15 border border-emerald-500/30 p-4 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-bold text-[var(--text-muted)]">إجمالي المبيعات المؤكدة</p>
-          <p className="text-2xl font-black text-emerald-400 mt-0.5">{formatEgp(confirmedRevenue)}</p>
+      {/* Revenue & Store Overview KPIs */}
+      <div className="space-y-3">
+        <div className="rounded-2xl bg-gradient-to-l from-emerald-500/20 to-cyan-500/15 border border-emerald-500/30 p-4 flex items-center justify-between">
+          <div>
+            <p className="text-xs font-bold text-[var(--text-muted)]">إجمالي المبيعات المؤكدة</p>
+            <p className="text-2xl font-black text-emerald-400 mt-0.5">
+              {formatEgp(stats.confirmedRevenue)}
+            </p>
+          </div>
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+            <TrendingUp className="w-6 h-6" />
+          </div>
         </div>
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-          <TrendingUp className="w-6 h-6" />
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {[
+            { label: 'إجمالي الطلبات', value: stats.totalOrders, color: 'text-[var(--text-main)]' },
+            { label: 'بانتظار المراجعة', value: stats.awaitingCount, color: 'text-amber-400' },
+            { label: 'قيد التنفيذ', value: stats.processingCount, color: 'text-cyan-400' },
+            { label: 'طلبات مكتملة', value: stats.completedCount, color: 'text-emerald-400' },
+            { label: 'تذاكر نشطة', value: stats.openTicketsCount, color: 'text-indigo-400' },
+            { label: 'ضمان معلق', value: stats.pendingWarrantyCount, color: 'text-rose-400' }
+          ].map((kpi) => (
+            <div
+              key={kpi.label}
+              className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3 text-center"
+            >
+              <p className={`text-lg font-black ${kpi.color}`}>{kpi.value}</p>
+              <p className="text-[11px] font-bold text-[var(--text-muted)]">{kpi.label}</p>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -122,41 +184,87 @@ export const DeveloperMarketingTab: React.FC<{
           </button>
         </div>
 
-        <div className="space-y-2">
-          {flashOfferItems.map((offer) => (
-            <div
-              key={offer.id}
-              className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
-            >
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold truncate">{offer.titleAr}</p>
-                <p className="text-[11px] text-amber-400 font-bold">
-                  {formatEgp(offer.priceEgp)}{' '}
-                  {offer.originalPriceEgp ? `(بدلاً من ${formatEgp(offer.originalPriceEgp)})` : ''}
-                </p>
+        {flashOfferItems.length === 0 ? (
+          <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 text-xs text-[var(--text-muted)]">
+            لا توجد عروض مخصصة حالياً — يعرض المتجر المنتجات المميزة تلقائياً أو يمكنك إضافة عرض جديد.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {flashOfferItems.map((offer) => (
+              <div
+                key={offer.id}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {offer.imageData && (
+                    <img
+                      src={offer.imageData}
+                      alt={offer.titleAr}
+                      className="w-11 h-11 rounded-xl object-cover shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-extrabold truncate">{offer.titleAr}</p>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          offer.active
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-rose-500/15 text-rose-400'
+                        }`}
+                      >
+                        {offer.active ? 'مفعّل' : 'مخفي'}
+                      </span>
+                      {offer.badgeAr && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                          {offer.badgeAr}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-amber-400 font-bold">
+                      {formatEgp(offer.priceEgp)}{' '}
+                      {offer.originalPriceEgp ? `(بدلاً من ${formatEgp(offer.originalPriceEgp)})` : ''}
+                    </p>
+                    {offer.subtitleAr && (
+                      <p className="text-[11px] text-[var(--text-muted)] truncate">{offer.subtitleAr}</p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title={offer.active ? 'إخفاء العرض' : 'تفعيل العرض'}
+                    onClick={() => void onSaveFlashOffer(offer.id, { ...offer, active: !offer.active })}
+                    className={`p-2 rounded-xl cursor-pointer ${
+                      offer.active
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-slate-500/20 text-slate-400'
+                    }`}
+                  >
+                    {offer.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingOffer(offer);
+                      setOfferModalOpen(true);
+                    }}
+                    className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteCatalogItem(offer.id)}
+                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingOffer(offer);
-                    setOfferModalOpen(true);
-                  }}
-                  className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
-                >
-                  <Edit3 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onDeleteCatalogItem(offer.id)}
-                  className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Promo Codes */}
@@ -185,20 +293,40 @@ export const DeveloperMarketingTab: React.FC<{
               key={p.id}
               className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
             >
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-black text-amber-400">{p.code}</span>
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      p.active ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/20 text-slate-400'
+                      p.active ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
                     }`}
                   >
                     {p.active ? 'مفعّل' : 'متوقف'}
                   </span>
+                  <span className="text-[11px] font-bold text-cyan-400">
+                    {p.discountType === 'fixed'
+                      ? `خصم ${formatEgp(p.discountValue)}`
+                      : `خصم ${Math.round(p.discountValue)}% (حد أقصى ${formatEgp(p.maxDiscountEgp)})`}
+                  </span>
                 </div>
-                <p className="text-[11px] text-[var(--text-muted)]">{p.descriptionAr}</p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {p.descriptionAr}
+                  {p.minOrderEgp > 0 ? ` • أقل طلب ${formatEgp(p.minOrderEgp)}` : ''}
+                </p>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  title={p.active ? 'إيقاف الكود' : 'تفعيل الكود'}
+                  onClick={() => void onSavePromo(p.id, { ...p, active: !p.active })}
+                  className={`p-2 rounded-xl cursor-pointer ${
+                    p.active
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-slate-500/20 text-slate-400'
+                  }`}
+                >
+                  {p.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -219,6 +347,75 @@ export const DeveloperMarketingTab: React.FC<{
               </div>
             </div>
           ))}
+
+          {builtInFallbackPromos.length > 0 && (
+            <div className="pt-2 space-y-2">
+              <p className="text-[11px] font-bold text-[var(--text-muted)]">
+                أكواد افتراضية نشطة في التطبيق (يمكنك تعديلها أو إيقافها):
+              </p>
+              {builtInFallbackPromos.map((rule) => (
+                <div
+                  key={rule.code}
+                  className="rounded-2xl bg-[var(--bg-card)]/70 border border-dashed border-[var(--border-color)] p-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-amber-400">{rule.code}</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-500/20 text-[var(--text-muted)] text-[10px] font-bold">
+                        افتراضي
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)]">{rule.descriptionAr}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPromo({
+                          id: rule.code,
+                          code: rule.code,
+                          discountType: rule.fixedDiscountEgp > 0 ? 'fixed' : 'percent',
+                          discountValue:
+                            rule.fixedDiscountEgp > 0
+                              ? rule.fixedDiscountEgp
+                              : Math.round(rule.percentDiscount * 100),
+                          minOrderEgp: rule.minOrderEgp,
+                          maxDiscountEgp: rule.maxDiscountEgp,
+                          descriptionAr: rule.descriptionAr,
+                          active: true
+                        });
+                        setPromoModalOpen(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] text-[11px] font-bold cursor-pointer"
+                    >
+                      تخصيص
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onSavePromo(rule.code, {
+                          id: rule.code,
+                          code: rule.code,
+                          discountType: rule.fixedDiscountEgp > 0 ? 'fixed' : 'percent',
+                          discountValue:
+                            rule.fixedDiscountEgp > 0
+                              ? rule.fixedDiscountEgp
+                              : Math.round(rule.percentDiscount * 100),
+                          minOrderEgp: rule.minOrderEgp,
+                          maxDiscountEgp: rule.maxDiscountEgp,
+                          descriptionAr: rule.descriptionAr,
+                          active: false
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-[11px] font-bold cursor-pointer"
+                    >
+                      إيقاف
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -243,36 +440,110 @@ export const DeveloperMarketingTab: React.FC<{
         </div>
 
         <div className="space-y-2">
-          {announcements.map((a) => (
-            <div
-              key={a.id}
-              className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
-            >
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold truncate">{a.titleAr}</p>
-                <p className="text-[11px] text-[var(--text-muted)] truncate">{a.bodyAr}</p>
+          {announcements.map((a) => {
+            const kind = announcementKindFromKey(a.kind);
+            return (
+              <div
+                key={a.id}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {a.imageData && (
+                    <img
+                      src={a.imageData}
+                      alt={a.titleAr}
+                      className="w-11 h-11 rounded-xl object-cover shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-400 text-[10px] font-bold">
+                        {ANNOUNCEMENT_KIND_LABELS[kind]}
+                      </span>
+                      {a.pinned && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                          مثبّت
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          a.active
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-rose-500/15 text-rose-400'
+                        }`}
+                      >
+                        {a.active ? 'مفعّل' : 'مخفي'}
+                      </span>
+                      {a.promoCode && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 text-[10px] font-bold">
+                          كود: {a.promoCode}
+                        </span>
+                      )}
+                      {a.targetGameId && (
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                          لعبة: {games.find((g) => g.id === a.targetGameId)?.nameAr ?? a.targetGameId}
+                        </span>
+                      )}
+                      {a.targetCategoryKey && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 text-[10px] font-bold">
+                          قسم: {labelForCategoryKey(storeSettings, a.targetCategoryKey)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-extrabold truncate">{a.titleAr}</p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">{a.bodyAr}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title={a.pinned ? 'إلغاء التثبيت' : 'تثبيت'}
+                    onClick={() =>
+                      void onSaveAnnouncement(a.id, { ...a, pinned: !a.pinned }, true)
+                    }
+                    className={`p-2 rounded-xl cursor-pointer ${
+                      a.pinned
+                        ? 'bg-amber-500/15 text-amber-400'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    <Pin className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    title={a.active ? 'إخفاء الإشعار' : 'تفعيل الإشعار'}
+                    onClick={() =>
+                      void onSaveAnnouncement(a.id, { ...a, active: !a.active }, true)
+                    }
+                    className={`p-2 rounded-xl cursor-pointer ${
+                      a.active
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-slate-500/20 text-slate-400'
+                    }`}
+                  >
+                    {a.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingAnn(a);
+                      setAnnModalOpen(true);
+                    }}
+                    className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteAnnouncement(a.id)}
+                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingAnn(a);
-                    setAnnModalOpen(true);
-                  }}
-                  className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
-                >
-                  <Edit3 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onDeleteAnnouncement(a.id)}
-                  className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -297,6 +568,7 @@ export const DeveloperMarketingTab: React.FC<{
         open={annModalOpen}
         existing={editingAnn}
         games={games}
+        storeSettings={storeSettings}
         onClose={() => setAnnModalOpen(false)}
         onSave={onSaveAnnouncement}
       />
@@ -309,6 +581,8 @@ export const DeveloperUiImagesTab: React.FC<{
   onSaveSlot: (slotId: string, item: RemoteCatalogItem) => Promise<void>;
   onResetSlot: (slotId: string) => Promise<void>;
 }> = ({ uiSlots, onSaveSlot, onResetSlot }) => {
+  const [urlDrafts, setUrlDrafts] = useState<Record<string, string>>({});
+
   const slotsMeta = [
     {
       id: StoreUiSlots.HERO_BANNER,
@@ -327,7 +601,7 @@ export const DeveloperUiImagesTab: React.FC<{
     },
     {
       id: StoreUiSlots.STORE_LOGO,
-      label: 'شعار المتجر (4R Logo)',
+      label: 'شعار المتجر الرسمي 4R',
       defaultImg: STORE_ASSET_IMAGES.appLogo
     }
   ];
@@ -337,6 +611,7 @@ export const DeveloperUiImagesTab: React.FC<{
       {slotsMeta.map((slot) => {
         const custom = uiSlots[slot.id];
         const preview = custom?.imageData || slot.defaultImg;
+        const urlVal = urlDrafts[slot.id] ?? '';
         return (
           <div
             key={slot.id}
@@ -358,7 +633,7 @@ export const DeveloperUiImagesTab: React.FC<{
 
             <div className="flex items-center gap-2">
               <label className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--primary)] text-slate-950 py-2 text-xs font-extrabold cursor-pointer">
-                تغيير الصورة
+                اختيار من الجهاز
                 <input
                   type="file"
                   accept="image/*"
@@ -394,6 +669,42 @@ export const DeveloperUiImagesTab: React.FC<{
                   افتراضي
                 </button>
               )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="url"
+                dir="ltr"
+                value={urlVal}
+                onChange={(e) =>
+                  setUrlDrafts((prev) => ({ ...prev, [slot.id]: e.target.value }))
+                }
+                placeholder="أو رابط صورة مباشر (https://...)"
+                className="flex-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-2.5 py-1.5 text-[11px] text-left"
+              />
+              <button
+                type="button"
+                disabled={!urlVal.trim()}
+                onClick={async () => {
+                  const clean = urlVal.trim();
+                  if (!clean) return;
+                  await onSaveSlot(slot.id, {
+                    id: slot.id,
+                    itemKind: 'ui_banner',
+                    titleAr: slot.label,
+                    imageData: clean,
+                    priceEgp: 0,
+                    featuredDeal: false,
+                    warrantyMonths: 0,
+                    requiresServerZone: false,
+                    active: true
+                  });
+                  setUrlDrafts((prev) => ({ ...prev, [slot.id]: '' }));
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-[11px] font-bold text-[var(--primary)] disabled:opacity-40 cursor-pointer"
+              >
+                تطبيق
+              </button>
             </div>
           </div>
         );
@@ -434,6 +745,7 @@ export const DeveloperSettingsTab: React.FC<{
 
   const normalizedPreview = normalizeAndroidAppUrl(androidAppUrl);
   const isMediaFirePage = /mediafire\.com/i.test(androidAppUrl);
+  const defaultCategoryKeys = new Set<string>(Object.values(StoreCategory));
 
   const handleSave = async () => {
     const rawAndroid = androidAppUrl.trim();
@@ -508,7 +820,20 @@ export const DeveloperSettingsTab: React.FC<{
         </div>
 
         <div>
-          <label className="text-[11px] font-bold text-[var(--text-muted)]">شريط تنبيه أعلى المتجر (اختياري)</label>
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-bold text-[var(--text-muted)]">
+              شريط تنبيه أعلى المتجر (اختياري)
+            </label>
+            {notice.trim() && (
+              <button
+                type="button"
+                onClick={() => setNotice('')}
+                className="text-[11px] font-bold text-rose-400 cursor-pointer"
+              >
+                مسح الشريط
+              </button>
+            )}
+          </div>
           <input
             type="text"
             value={notice}
@@ -522,9 +847,20 @@ export const DeveloperSettingsTab: React.FC<{
 
       {/* Android APK Download Link */}
       <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-extrabold">
-          <Smartphone className="w-4 h-4 text-emerald-400" />
-          <span>رابط تحميل برنامج الأندرويد (APK)</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-extrabold">
+            <Smartphone className="w-4 h-4 text-emerald-400" />
+            <span>رابط تحميل برنامج الأندرويد (APK)</span>
+          </div>
+          {androidAppUrl !== StoreConfig.ANDROID_APK_URL && (
+            <button
+              type="button"
+              onClick={() => setAndroidAppUrl(StoreConfig.ANDROID_APK_URL)}
+              className="text-[11px] font-bold text-cyan-400 cursor-pointer"
+            >
+              استعادة الرابط الرسمي
+            </button>
+          )}
         </div>
 
         <div>
@@ -612,33 +948,67 @@ export const DeveloperSettingsTab: React.FC<{
         </div>
 
         <div className="space-y-2">
-          {filterEntries.map(([key, label]) => (
-            <div key={key} className="flex items-center gap-2">
-              <input
-                type="text"
-                value={categoryLabels[key] ?? label}
-                onChange={(e) =>
-                  setCategoryLabels((prev) => ({ ...prev, [key]: e.target.value }))
-                }
-                className="flex-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-1.5 text-xs"
-              />
-              {key in customCategories && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCustomCategories((prev) => {
-                      const copy = { ...prev };
-                      delete copy[key];
-                      return copy;
-                    })
-                  }
-                  className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+          {filterEntries.map(([key, label]) => {
+            const isDefault = defaultCategoryKeys.has(key);
+            const hasCustomLabel = Boolean(categoryLabels[key]?.trim());
+            return (
+              <div key={key} className="flex items-center gap-2">
+                <span
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 ${
+                    isDefault
+                      ? 'bg-slate-500/20 text-[var(--text-muted)]'
+                      : 'bg-cyan-500/15 text-cyan-400'
+                  }`}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          ))}
+                  {isDefault ? 'افتراضي' : 'مخصص'}
+                </span>
+                <input
+                  type="text"
+                  value={categoryLabels[key] ?? label}
+                  onChange={(e) =>
+                    setCategoryLabels((prev) => ({ ...prev, [key]: e.target.value }))
+                  }
+                  className="flex-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-1.5 text-xs"
+                />
+                {isDefault && hasCustomLabel && (
+                  <button
+                    type="button"
+                    title="استعادة الاسم الافتراضي"
+                    onClick={() =>
+                      setCategoryLabels((prev) => {
+                        const copy = { ...prev };
+                        delete copy[key];
+                        return copy;
+                      })
+                    }
+                    className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--primary)] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {key in customCategories && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomCategories((prev) => {
+                        const copy = { ...prev };
+                        delete copy[key];
+                        return copy;
+                      });
+                      setCategoryLabels((prev) => {
+                        const copy = { ...prev };
+                        delete copy[key];
+                        return copy;
+                      });
+                    }}
+                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -679,3 +1049,4 @@ export const DeveloperSettingsTab: React.FC<{
     </div>
   );
 };
+

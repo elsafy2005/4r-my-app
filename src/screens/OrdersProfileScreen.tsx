@@ -79,6 +79,8 @@ export const OrdersProfileScreen: React.FC = () => {
   const [ticketOrder, setTicketOrder] = useState<StoreOrder | null>(null);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [copiedSafariUrl, setCopiedSafariUrl] = useState(false);
 
   const androidDownloadUrl = normalizeAndroidAppUrl(storeSettings.androidAppUrl);
@@ -282,7 +284,7 @@ export const OrdersProfileScreen: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={() => void handleSignOut()}
+            onClick={() => setSignOutConfirmOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-400 text-xs font-bold hover:bg-rose-500/20 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
@@ -611,6 +613,51 @@ export const OrdersProfileScreen: React.FC = () => {
         onClose={() => setWarrantyModalOpen(false)}
         onSubmit={submitWarrantyRequest}
       />
+
+      {signOutConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          onClick={() => !signingOut && setSignOutConfirmOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-6 shadow-2xl space-y-5 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center">
+              <LogOut className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-black">تأكيد تسجيل الخروج</h3>
+              <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+                هل أنت متأكد من تسجيل الخروج من حسابك؟
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={signingOut}
+                onClick={() => setSignOutConfirmOpen(false)}
+                className="flex-1 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] py-3 text-sm font-bold hover:border-[var(--primary)] transition disabled:opacity-50 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={signingOut}
+                onClick={async () => {
+                  setSigningOut(true);
+                  await handleSignOut();
+                  setSigningOut(false);
+                  setSignOutConfirmOpen(false);
+                }}
+                className="flex-1 rounded-2xl bg-rose-500 text-white py-3 text-sm font-extrabold hover:bg-rose-400 transition disabled:opacity-50 cursor-pointer"
+              >
+                {signingOut ? 'جاري الخروج...' : 'نعم، تسجيل الخروج'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

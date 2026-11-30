@@ -2,34 +2,50 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCheck,
   CheckCircle2,
+  Copy,
   Edit3,
+  Eye,
+  EyeOff,
   Gamepad2,
   KeyRound,
   Lock,
   MessageSquare,
   Package,
   Plus,
+  RotateCcw,
+  Search,
   ShieldCheck,
   ShoppingBag,
   Trash2,
   Wrench,
   X
 } from 'lucide-react';
+import { Timestamp } from 'firebase/firestore';
 import { formatEgp } from '../../config/storeConfig';
 import { useStore } from '../../context/StoreContext';
+import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../../data/storeCatalog';
 import { storeRepository } from '../../services/storeRepository';
 import {
+  allAccessoryCategoryEntries,
+  isCredentialTopUpGame,
   isGeneralSupportTicket,
+  labelForCategoryKey,
   OrderStatus,
   orderStatusFromKey,
   paymentMethodDisplayLabel,
+  RemoteCatalogItem,
   ReplacementStatus,
   replacementStatusFromKey,
   StoreCategory,
-  StoreOrder
+  StoreOrder,
+  SupportTicket,
+  TicketStatus,
+  ticketStatusFromKey,
+  WarrantyReplacementRequest
 } from '../../types/store';
 import {
   OrderStatusChip,
+  StoreCatalogImage,
   TicketStatusChip,
   WarrantyStatusChip
 } from '../../components/StoreUiComponents';
@@ -54,6 +70,34 @@ type DevTab =
   | 'ui_images'
   | 'settings';
 
+function formatDevTimestamp(ts?: Timestamp | null): string {
+  if (!ts) return '';
+  try {
+    return ts.toDate().toLocaleString('ar-EG', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  } catch {
+    return '';
+  }
+}
+
+function formatDevMillis(ms?: number | null): string {
+  if (!ms || ms <= 0) return '';
+  try {
+    return new Date(ms).toLocaleDateString('ar-EG', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric'
+    });
+  } catch {
+    return '';
+  }
+}
+
 export const DeveloperStudioScreen: React.FC = () => {
   const {
     developerStudioOpen,
@@ -69,7 +113,6 @@ export const DeveloperStudioScreen: React.FC = () => {
     adminOrders,
     adminTickets,
     adminWarrantyRequests,
-    accessories,
     games,
     remoteCatalogItems,
     storeSettings,
@@ -101,11 +144,20 @@ export const DeveloperStudioScreen: React.FC = () => {
       label: 'طلبات الضمان',
       badge: adminWarrantyRequests.filter((w) => w.status === ReplacementStatus.PENDING).length
     },
-    { id: 'catalog', label: 'المنتجات' },
-    { id: 'marketing', label: 'العروض والرسائل' },
+    { id: 'catalog', label: 'المنتجات والألعاب' },
+    { id: 'marketing', label: 'العروض والإحصائيات' },
     { id: 'ui_images', label: 'صور الواجهة' },
-    { id: 'settings', label: 'الشحن والأصناف' }
+    { id: 'settings', label: 'الإعدادات والأقسام' }
   ];
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard?.writeText(text);
+      showMessage(`تم نسخ ${label}`);
+    } catch {
+      showMessage('تعذر النسخ التلقائي');
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-[var(--bg-app)] flex flex-col overflow-hidden">
@@ -117,17 +169,32 @@ export const DeveloperStudioScreen: React.FC = () => {
           </div>
           <div>
             <h2 className="text-sm sm:text-base font-black">استوديو المطور — 4R</h2>
-            <p className="text-[11px] text-[var(--text-muted)]">إدارة المتجر، الطلبات، والكتالوج المباشر</p>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              إدارة الطلبات، التذاكر، الضمان، الكتالوج المباشر، وإعدادات المتجر
+            </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={closeDeveloperStudio}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-bold hover:border-[var(--primary)] cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-          العودة للمتجر
-        </button>
+        <div className="flex items-center gap-2">
+          {isDeveloperUnlocked && (
+            <button
+              type="button"
+              onClick={lockDeveloperStudio}
+              title="قفل الاستوديو"
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold hover:bg-rose-500/25 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">قفل</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={closeDeveloperStudio}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-bold hover:border-[var(--primary)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            العودة للمتجر
+          </button>
+        </div>
       </header>
 
       {!isDeveloperUnlocked ? (
@@ -180,36 +247,21 @@ export const DeveloperStudioScreen: React.FC = () => {
             {activeDevTab === 'orders' && (
               <DeveloperOrdersTab
                 orders={adminOrders}
-                onConfirmPayment={async (o) => {
+                tickets={adminTickets}
+                onOpenTicket={(t) => openTicketChat(t, true)}
+                onCopyText={handleCopyText}
+                onUpdateOrderStatus={async (o, nextStatus, verified, msg) => {
                   await storeRepository.updateOrderStatusAdmin(
                     o.userId,
                     o.id,
-                    OrderStatus.PROCESSING,
-                    true
+                    nextStatus,
+                    verified
                   );
-                  showMessage(`تم تأكيد دفع الطلب ${o.orderNumber}`);
-                }}
-                onCompleteOrder={async (o) => {
-                  await storeRepository.updateOrderStatusAdmin(
-                    o.userId,
-                    o.id,
-                    OrderStatus.COMPLETED,
-                    true
-                  );
-                  showMessage(`تم إكمال الطلب ${o.orderNumber}`);
-                }}
-                onCancelOrder={async (o) => {
-                  await storeRepository.updateOrderStatusAdmin(
-                    o.userId,
-                    o.id,
-                    OrderStatus.CANCELLED,
-                    o.paymentVerified
-                  );
-                  showMessage(`تم إلغاء الطلب ${o.orderNumber}`);
+                  showMessage(msg);
                 }}
                 onDeleteOrder={async (o) => {
                   await storeRepository.deleteOrderAdmin(o.userId, o.id);
-                  showMessage('تم حذف الطلب');
+                  showMessage(`تم حذف الطلب ${o.orderNumber}`);
                 }}
                 onDeleteAllOrders={async (list) => {
                   await storeRepository.deleteAllOrdersAdmin(list);
@@ -225,13 +277,15 @@ export const DeveloperStudioScreen: React.FC = () => {
                   await storeRepository.updateWarrantyStatusAdmin(req.userId, req.id, status, note);
                   showMessage('تم تحديث حالة طلب الضمان');
                 }}
+                onDeleteRequest={async (req) => {
+                  await storeRepository.deleteWarrantyRequestAdmin(req.userId, req.id);
+                  showMessage('تم حذف طلب الضمان');
+                }}
               />
             )}
 
             {activeDevTab === 'catalog' && (
               <DeveloperCatalogTab
-                accessories={accessories}
-                games={games}
                 remoteCatalogItems={remoteCatalogItems}
                 storeSettings={storeSettings}
                 onSaveCatalogItem={async (id, item) => {
@@ -240,7 +294,7 @@ export const DeveloperStudioScreen: React.FC = () => {
                 }}
                 onDeleteCatalogItem={async (id) => {
                   await storeRepository.deleteCatalogItem(id);
-                  showMessage('تم حذف التعديل');
+                  showMessage('تم حذف التعديل / العنصر');
                 }}
               />
             )}
@@ -248,10 +302,13 @@ export const DeveloperStudioScreen: React.FC = () => {
             {activeDevTab === 'marketing' && (
               <DeveloperMarketingTab
                 orders={adminOrders}
+                tickets={adminTickets}
+                warrantyRequests={adminWarrantyRequests}
                 remoteCatalogItems={remoteCatalogItems}
                 promos={storePromos}
                 announcements={storeAnnouncements}
                 games={games}
+                storeSettings={storeSettings}
                 onSaveFlashOffer={async (id, item) => {
                   await storeRepository.saveCatalogItem(id, item);
                   showMessage('تم حفظ العرض بنجاح');
@@ -270,7 +327,7 @@ export const DeveloperStudioScreen: React.FC = () => {
                 }}
                 onSaveAnnouncement={async (id, ann, isEdit) => {
                   await storeRepository.saveAnnouncement(id, ann, isEdit);
-                  showMessage('تم إرسال الإشعار للعملاء');
+                  showMessage(isEdit ? 'تم تحديث الإشعار' : 'تم إرسال الإشعار للعملاء');
                 }}
                 onDeleteAnnouncement={async (id) => {
                   await storeRepository.deleteAnnouncement(id);
@@ -398,97 +455,229 @@ const DeveloperAuthGate: React.FC<{
 };
 
 const DeveloperTicketsTab: React.FC<{
-  tickets: ReturnType<typeof useStore>['adminTickets'];
-  onOpenTicket: (ticket: ReturnType<typeof useStore>['adminTickets'][number]) => void;
+  tickets: SupportTicket[];
+  onOpenTicket: (ticket: SupportTicket) => void;
 }> = ({ tickets, onOpenTicket }) => {
-  if (tickets.length === 0) {
-    return (
-      <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
-        لا توجد تذاكر دعم حالياً.
-      </div>
-    );
-  }
+  const [filter, setFilter] = useState<
+    'all' | 'unread' | 'open' | 'answered' | 'closed' | 'support'
+  >('all');
+  const [search, setSearch] = useState('');
+
+  const counts = useMemo(
+    () => ({
+      all: tickets.length,
+      unread: tickets.filter((t) => t.unreadForAdmin).length,
+      open: tickets.filter((t) => ticketStatusFromKey(t.status) === TicketStatus.OPEN).length,
+      answered: tickets.filter((t) => ticketStatusFromKey(t.status) === TicketStatus.ANSWERED)
+        .length,
+      closed: tickets.filter((t) => ticketStatusFromKey(t.status) === TicketStatus.CLOSED).length,
+      support: tickets.filter((t) => isGeneralSupportTicket(t)).length
+    }),
+    [tickets]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tickets.filter((t) => {
+      const status = ticketStatusFromKey(t.status);
+      if (filter === 'unread' && !t.unreadForAdmin) return false;
+      if (filter === 'open' && status !== TicketStatus.OPEN) return false;
+      if (filter === 'answered' && status !== TicketStatus.ANSWERED) return false;
+      if (filter === 'closed' && status !== TicketStatus.CLOSED) return false;
+      if (filter === 'support' && !isGeneralSupportTicket(t)) return false;
+      if (!q) return true;
+      return (
+        t.orderNumber.toLowerCase().includes(q) ||
+        t.subject.toLowerCase().includes(q) ||
+        t.lastMessage.toLowerCase().includes(q) ||
+        (t.customerEmail ?? '').toLowerCase().includes(q) ||
+        (t.customerName ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [tickets, filter, search]);
+
   return (
-    <div className="space-y-3">
-      {tickets.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          onClick={() => onOpenTicket(t)}
-          className="w-full text-right rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-2 hover:border-[var(--primary)] transition cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-[var(--primary)]" />
-              <span className="text-sm font-black">
-                {isGeneralSupportTicket(t) ? 'خدمة العملاء' : t.orderNumber}
-              </span>
-              {!isGeneralSupportTicket(t) && (
-                <span className="text-xs text-[var(--text-muted)]">• {formatEgp(t.orderTotal)}</span>
-              )}
-            </div>
-            <TicketStatusChip statusKey={t.status} />
-          </div>
-          <p className="text-xs font-extrabold">{t.subject}</p>
-          <p className="text-xs text-[var(--text-muted)] line-clamp-1">{t.lastMessage}</p>
-          <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-            <span>{t.customerEmail || t.customerName || t.userId}</span>
-            {t.unreadForAdmin && (
-              <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 font-bold">
-                بانتظار ردك
-              </span>
-            )}
-          </div>
-        </button>
-      ))}
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'all', label: `الكل (${counts.all})` },
+          { id: 'unread', label: `بانتظار ردك (${counts.unread})` },
+          { id: 'open', label: `مفتوحة (${counts.open})` },
+          { id: 'answered', label: `تم الرد (${counts.answered})` },
+          { id: 'closed', label: `مغلقة (${counts.closed})` },
+          { id: 'support', label: `خدمة العملاء (${counts.support})` }
+        ].map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => setFilter(chip.id as typeof filter)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+              filter === chip.id
+                ? 'bg-[var(--primary)] text-slate-950 border-transparent'
+                : 'bg-[var(--bg-card)] border-[var(--border-color)]'
+            }`}
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="ابحث برقم الطلب، الإيميل، الاسم، أو الموضوع..."
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-3 py-2 text-xs"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
+          لا توجد تذاكر مطابقة حالياً.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map((t) => {
+            const updatedLabel = formatDevTimestamp(t.updatedAt ?? t.createdAt);
+            const isSupport = isGeneralSupportTicket(t);
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onOpenTicket(t)}
+                className="w-full text-right rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-2 hover:border-[var(--primary)] transition cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-[var(--primary)]" />
+                    <span className="text-sm font-black">
+                      {isSupport ? 'خدمة العملاء' : t.orderNumber}
+                    </span>
+                    {!isSupport && (
+                      <span className="text-xs text-[var(--text-muted)]">
+                        • {formatEgp(t.orderTotal)} • {paymentMethodDisplayLabel(t.paymentMethod)}
+                      </span>
+                    )}
+                  </div>
+                  <TicketStatusChip statusKey={t.status} />
+                </div>
+                <p className="text-xs font-extrabold">{t.subject}</p>
+                <p className="text-xs text-[var(--text-muted)] line-clamp-1">{t.lastMessage}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                  <span>
+                    {t.customerName || t.customerEmail || t.userId}
+                    {t.customerName && t.customerEmail ? ` (${t.customerEmail})` : ''}
+                    {updatedLabel ? ` • ${updatedLabel}` : ''}
+                  </span>
+                  {t.unreadForAdmin && (
+                    <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 font-bold">
+                      بانتظار ردك
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
 
 const DeveloperOrdersTab: React.FC<{
   orders: StoreOrder[];
-  onConfirmPayment: (o: StoreOrder) => Promise<void>;
-  onCompleteOrder: (o: StoreOrder) => Promise<void>;
-  onCancelOrder: (o: StoreOrder) => Promise<void>;
+  tickets: SupportTicket[];
+  onOpenTicket: (t: SupportTicket) => void;
+  onCopyText: (text: string, label: string) => Promise<void>;
+  onUpdateOrderStatus: (
+    o: StoreOrder,
+    nextStatus: OrderStatus,
+    verified: boolean,
+    msg: string
+  ) => Promise<void>;
   onDeleteOrder: (o: StoreOrder) => Promise<void>;
   onDeleteAllOrders: (list: StoreOrder[]) => Promise<void>;
 }> = ({
   orders,
-  onConfirmPayment,
-  onCompleteOrder,
-  onCancelOrder,
+  tickets,
+  onOpenTicket,
+  onCopyText,
+  onUpdateOrderStatus,
   onDeleteOrder,
   onDeleteAllOrders
 }) => {
-  const [filter, setFilter] = useState<'awaiting' | 'processing' | 'all'>('awaiting');
+  const [filter, setFilter] = useState<'awaiting' | 'processing' | 'completed' | 'cancelled' | 'all'>(
+    'awaiting'
+  );
+  const [search, setSearch] = useState('');
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [pendingDeleteOrderId, setPendingDeleteOrderId] = useState<string | null>(null);
 
-  const filtered = useMemo(() => {
-    if (filter === 'awaiting') {
-      return orders.filter(
+  const counts = useMemo(
+    () => ({
+      awaiting: orders.filter(
         (o) =>
           o.status === OrderStatus.AWAITING_PAYMENT_REVIEW || o.status === OrderStatus.PENDING
+      ).length,
+      processing: orders.filter((o) => o.status === OrderStatus.PROCESSING).length,
+      completed: orders.filter((o) => o.status === OrderStatus.COMPLETED).length,
+      cancelled: orders.filter((o) => o.status === OrderStatus.CANCELLED).length,
+      all: orders.length
+    }),
+    [orders]
+  );
+
+  const ticketsByOrderId = useMemo(() => {
+    const map = new Map<string, SupportTicket>();
+    tickets.forEach((t) => {
+      if (t.orderId && !map.has(t.orderId)) map.set(t.orderId, t);
+    });
+    return map;
+  }, [tickets]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (
+        filter === 'awaiting' &&
+        o.status !== OrderStatus.AWAITING_PAYMENT_REVIEW &&
+        o.status !== OrderStatus.PENDING
+      ) {
+        return false;
+      }
+      if (filter === 'processing' && o.status !== OrderStatus.PROCESSING) return false;
+      if (filter === 'completed' && o.status !== OrderStatus.COMPLETED) return false;
+      if (filter === 'cancelled' && o.status !== OrderStatus.CANCELLED) return false;
+      if (!q) return true;
+      return (
+        o.orderNumber.toLowerCase().includes(q) ||
+        o.itemsSummary.toLowerCase().includes(q) ||
+        (o.customerEmail ?? '').toLowerCase().includes(q) ||
+        (o.payerPhone ?? '').toLowerCase().includes(q) ||
+        (o.phone ?? '').toLowerCase().includes(q) ||
+        (o.recipientName ?? '').toLowerCase().includes(q) ||
+        (o.topUpDetails ?? '').toLowerCase().includes(q)
       );
-    }
-    if (filter === 'processing') {
-      return orders.filter((o) => o.status === OrderStatus.PROCESSING);
-    }
-    return orders;
-  }, [orders, filter]);
+    });
+  }, [orders, filter, search]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {[
-            { id: 'awaiting', label: 'بانتظار المراجعة' },
-            { id: 'processing', label: 'قيد التنفيذ' },
-            { id: 'all', label: `الكل (${orders.length})` }
+            { id: 'awaiting', label: `بانتظار المراجعة (${counts.awaiting})` },
+            { id: 'processing', label: `قيد التنفيذ (${counts.processing})` },
+            { id: 'completed', label: `مكتمل (${counts.completed})` },
+            { id: 'cancelled', label: `ملغي (${counts.cancelled})` },
+            { id: 'all', label: `الكل (${counts.all})` }
           ].map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => setFilter(item.id as 'awaiting' | 'processing' | 'all')}
+              onClick={() => setFilter(item.id as typeof filter)}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                 filter === item.id
                   ? 'bg-[var(--primary)] text-slate-950 border-transparent'
@@ -512,6 +701,17 @@ const DeveloperOrdersTab: React.FC<{
         )}
       </div>
 
+      <div className="relative">
+        <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="ابحث برقم الطلب، إيميل العميل، رقم التحويل، أو بيانات الشحن / Player ID..."
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-3 py-2 text-xs"
+        />
+      </div>
+
       {filtered.length === 0 ? (
         <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
           لا توجد طلبات في هذا القسم.
@@ -520,81 +720,239 @@ const DeveloperOrdersTab: React.FC<{
         <div className="space-y-3">
           {filtered.map((order) => {
             const status = orderStatusFromKey(order.status);
+            const isFinal = status === OrderStatus.COMPLETED || status === OrderStatus.CANCELLED;
+            const linkedTicket = ticketsByOrderId.get(order.id);
+            const createdLabel = formatDevTimestamp(order.createdAt);
             return (
               <div
                 key={order.id}
                 className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Package className="w-4 h-4 text-[var(--primary)]" />
-                    <span className="text-sm font-black">{order.orderNumber}</span>
+                    <button
+                      type="button"
+                      onClick={() => void onCopyText(order.orderNumber, 'رقم الطلب')}
+                      className="inline-flex items-center gap-1 text-sm font-black hover:text-[var(--primary)] cursor-pointer"
+                    >
+                      <span>{order.orderNumber}</span>
+                      <Copy className="w-3 h-3 text-[var(--text-muted)]" />
+                    </button>
                     <span className="text-xs font-extrabold text-[var(--primary)]">
                       {formatEgp(order.totalAmount)}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        order.paymentVerified
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-amber-500/15 text-amber-400'
+                      }`}
+                    >
+                      {order.paymentVerified ? 'تم التحقق من الدفع' : 'دفع غير مؤكد'}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <OrderStatusChip statusKey={order.status} />
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteOrder(order)}
-                      className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {pendingDeleteOrderId === order.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setPendingDeleteOrderId(null);
+                            await onDeleteOrder(order);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          تأكيد الحذف
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteOrderId(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteOrderId(order.id)}
+                        className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                {order.customerEmail && (
-                  <p className="text-xs text-[var(--primary)] font-bold">العميل: {order.customerEmail}</p>
-                )}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                  {order.customerEmail && (
+                    <span className="text-[var(--primary)] font-bold">العميل: {order.customerEmail}</span>
+                  )}
+                  {createdLabel && <span>التاريخ: {createdLabel}</span>}
+                  <span>عدد القطع: {order.itemsCount}</span>
+                </div>
+
                 <p className="text-xs font-bold">{order.itemsSummary}</p>
-                <p className="text-xs text-[var(--text-muted)]">
-                  الدفع: {paymentMethodDisplayLabel(order.paymentMethod)}
-                  {order.payerPhone ? ` • المحوّل منه: ${order.payerPhone}` : ''}
-                  {order.transferredAmount ? ` • المبلغ المحوّل: ${formatEgp(order.transferredAmount)}` : ''}
-                </p>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span>المجموع: {formatEgp(order.subtotal)}</span>
+                  {order.discount > 0 && (
+                    <span className="text-emerald-400">الخصم: -{formatEgp(order.discount)}</span>
+                  )}
+                  <span>الشحن: {order.shippingFee > 0 ? formatEgp(order.shippingFee) : 'مجاني'}</span>
+                  <span className="font-bold text-[var(--text-main)]">
+                    الإجمالي: {formatEgp(order.totalAmount)}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+                  <span>الدفع: {paymentMethodDisplayLabel(order.paymentMethod)}</span>
+                  {order.payerPhone && (
+                    <button
+                      type="button"
+                      onClick={() => void onCopyText(order.payerPhone ?? '', 'رقم التحويل')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-main)] font-bold hover:text-[var(--primary)] cursor-pointer"
+                    >
+                      <span>المحوّل منه: {order.payerPhone}</span>
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  )}
+                  {order.transferredAmount ? (
+                    <span>المبلغ المحوّل: {formatEgp(order.transferredAmount)}</span>
+                  ) : null}
+                </div>
+
                 {order.topUpDetails && (
-                  <p className="text-xs text-amber-400 font-bold">بيانات الشحن: {order.topUpDetails}</p>
-                )}
-                {order.shippingAddress && (
-                  <p className="text-xs text-[var(--text-muted)]">
-                    التوصيل: {order.recipientName} ({order.phone}) - {order.shippingAddress}
-                  </p>
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 flex items-center justify-between gap-2">
+                    <p className="text-xs text-amber-400 font-bold break-all">
+                      بيانات الشحن: {order.topUpDetails}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void onCopyText(order.topUpDetails ?? '', 'بيانات الشحن')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-[11px] font-bold shrink-0 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      نسخ
+                    </button>
+                  </div>
                 )}
 
-                {status !== OrderStatus.COMPLETED && status !== OrderStatus.CANCELLED && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {(status === OrderStatus.AWAITING_PAYMENT_REVIEW ||
-                      status === OrderStatus.PENDING) && (
+                {order.shippingAddress && (
+                  <div className="rounded-xl bg-[var(--bg-surface)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                    <span>
+                      التوصيل: <strong className="text-[var(--text-main)]">{order.recipientName}</strong>{' '}
+                      ({order.phone}) — {order.shippingAddress}
+                    </span>
+                    {order.phone && (
                       <button
                         type="button"
-                        onClick={() => void onConfirmPayment(order)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+                        onClick={() => void onCopyText(order.phone ?? '', 'رقم المستلم')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--bg-card)] text-[11px] font-bold text-[var(--primary)] cursor-pointer"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
-                        تأكيد الدفع والتنفيذ
+                        <Copy className="w-3 h-3" />
+                        نسخ الرقم
                       </button>
                     )}
-                    {status === OrderStatus.PROCESSING && (
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {!isFinal && (
+                    <>
+                      {!order.paymentVerified && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateOrderStatus(
+                              order,
+                              OrderStatus.PROCESSING,
+                              true,
+                              `تم تأكيد دفع الطلب ${order.orderNumber}`
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          تأكيد الدفع والتنفيذ
+                        </button>
+                      )}
+                      {status !== OrderStatus.PROCESSING && order.paymentVerified && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateOrderStatus(
+                              order,
+                              OrderStatus.PROCESSING,
+                              true,
+                              `تم تحويل الطلب ${order.orderNumber} لقيد التنفيذ`
+                            )
+                          }
+                          className="px-3.5 py-2 rounded-xl bg-cyan-500/20 text-cyan-400 text-xs font-extrabold cursor-pointer"
+                        >
+                          قيد التنفيذ
+                        </button>
+                      )}
+                      {status !== OrderStatus.PENDING && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpdateOrderStatus(
+                              order,
+                              OrderStatus.PENDING,
+                              order.paymentVerified,
+                              `تم تحويل الطلب ${order.orderNumber} لقيد التجهيز`
+                            )
+                          }
+                          className="px-3 py-2 rounded-xl bg-amber-500/15 text-amber-400 text-xs font-bold cursor-pointer"
+                        >
+                          قيد التجهيز
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => void onCompleteOrder(order)}
+                        onClick={() =>
+                          void onUpdateOrderStatus(
+                            order,
+                            OrderStatus.COMPLETED,
+                            true,
+                            `تم إكمال الطلب ${order.orderNumber}`
+                          )
+                        }
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
                       >
                         <CheckCheck className="w-4 h-4" />
                         تحديث إلى مكتمل
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateOrderStatus(
+                            order,
+                            OrderStatus.CANCELLED,
+                            order.paymentVerified,
+                            `تم إلغاء الطلب ${order.orderNumber}`
+                          )
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold cursor-pointer"
+                      >
+                        إلغاء الطلب
+                      </button>
+                    </>
+                  )}
+                  {linkedTicket && (
                     <button
                       type="button"
-                      onClick={() => void onCancelOrder(order)}
-                      className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold cursor-pointer"
+                      onClick={() => onOpenTicket(linkedTicket)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-500/15 text-indigo-300 text-xs font-bold cursor-pointer"
                     >
-                      إلغاء
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      محادثة تذكرة الطلب
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             );
           })}
@@ -635,117 +993,630 @@ const DeveloperOrdersTab: React.FC<{
 };
 
 const DeveloperWarrantyTab: React.FC<{
-  requests: ReturnType<typeof useStore>['adminWarrantyRequests'];
+  requests: WarrantyReplacementRequest[];
   onUpdateStatus: (
-    req: ReturnType<typeof useStore>['adminWarrantyRequests'][number],
+    req: WarrantyReplacementRequest,
     status: ReplacementStatus,
     note: string
   ) => Promise<void>;
-}> = ({ requests, onUpdateStatus }) => {
+  onDeleteRequest: (req: WarrantyReplacementRequest) => Promise<void>;
+}> = ({ requests, onUpdateStatus, onDeleteRequest }) => {
   const [notesMap, setNotesMap] = useState<Record<string, string>>({});
+  const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'completed' | 'rejected'>(
+    'all'
+  );
+  const [search, setSearch] = useState('');
 
-  if (requests.length === 0) {
-    return (
-      <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
-        لا توجد طلبات ضمان استبدال حالياً.
-      </div>
-    );
-  }
+  const counts = useMemo(
+    () => ({
+      all: requests.length,
+      pending: requests.filter((w) => replacementStatusFromKey(w.status) === ReplacementStatus.PENDING)
+        .length,
+      approved: requests.filter(
+        (w) => replacementStatusFromKey(w.status) === ReplacementStatus.APPROVED
+      ).length,
+      completed: requests.filter(
+        (w) => replacementStatusFromKey(w.status) === ReplacementStatus.COMPLETED
+      ).length,
+      rejected: requests.filter(
+        (w) => replacementStatusFromKey(w.status) === ReplacementStatus.REJECTED
+      ).length
+    }),
+    [requests]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return requests.filter((w) => {
+      const st = replacementStatusFromKey(w.status);
+      if (filter !== 'all' && st !== filter) return false;
+      if (!q) return true;
+      return (
+        w.orderNumber.toLowerCase().includes(q) ||
+        w.productTitle.toLowerCase().includes(q) ||
+        w.customerPhone.toLowerCase().includes(q) ||
+        (w.customerEmail ?? '').toLowerCase().includes(q) ||
+        w.issueDescription.toLowerCase().includes(q)
+      );
+    });
+  }, [requests, filter, search]);
 
   return (
-    <div className="space-y-3">
-      {requests.map((w) => {
-        const status = replacementStatusFromKey(w.status);
-        const noteVal = notesMap[w.id] ?? w.adminNote ?? '';
-        return (
-          <div
-            key={w.id}
-            className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-2.5"
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'all', label: `الكل (${counts.all})` },
+          { id: 'pending', label: `قيد المراجعة (${counts.pending})` },
+          { id: 'approved', label: `تمت الموافقة (${counts.approved})` },
+          { id: 'completed', label: `تم الاستبدال (${counts.completed})` },
+          { id: 'rejected', label: `مرفوض (${counts.rejected})` }
+        ].map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => setFilter(chip.id as typeof filter)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+              filter === chip.id
+                ? 'bg-[var(--primary)] text-slate-950 border-transparent'
+                : 'bg-[var(--bg-card)] border-[var(--border-color)]'
+            }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span className="text-sm font-black">{w.productTitle}</span>
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="ابحث باسم المنتج، رقم الطلب، الهاتف، أو الإيميل..."
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-3 py-2 text-xs"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
+          لا توجد طلبات ضمان مطابقة حالياً.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map((w) => {
+            const status = replacementStatusFromKey(w.status);
+            const noteVal = notesMap[w.id] ?? w.adminNote ?? '';
+            const purchaseDate = formatDevMillis(w.purchaseTimestampMillis);
+            const submittedDate = formatDevTimestamp(w.createdAt);
+            return (
+              <div
+                key={w.id}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-sm font-black truncate">{w.productTitle}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <WarrantyStatusChip statusKey={w.status} />
+                    <button
+                      type="button"
+                      title="حذف طلب الضمان"
+                      onClick={() => void onDeleteRequest(w)}
+                      className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--text-muted)]">
+                  <span>طلب: {w.orderNumber}</span>
+                  <span>هاتف: {w.customerPhone}</span>
+                  {w.customerEmail && <span>{w.customerEmail}</span>}
+                  {purchaseDate && <span>تاريخ الشراء: {purchaseDate}</span>}
+                  {submittedDate && <span>تاريخ الطلب: {submittedDate}</span>}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                  {w.noCutConfirmed && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                      بدون قطع ✓
+                    </span>
+                  )}
+                  {w.noBreakConfirmed && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                      بدون كسر ✓
+                    </span>
+                  )}
+                  {w.hasOriginalBoxConfirmed && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                      العلبة الأصلية ✓
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-xs font-semibold">الوصف: {w.issueDescription}</p>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={noteVal}
+                    onChange={(e) => setNotesMap((prev) => ({ ...prev, [w.id]: e.target.value }))}
+                    placeholder="ملاحظة الإدارة للعميل (اختياري)"
+                    className="flex-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void onUpdateStatus(w, status, noteVal)}
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-bold text-[var(--primary)] cursor-pointer"
+                  >
+                    حفظ الملاحظة
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {status !== ReplacementStatus.PENDING && (
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateStatus(w, ReplacementStatus.PENDING, noteVal)}
+                      className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-400 text-xs font-bold cursor-pointer"
+                    >
+                      إرجاع لقيد المراجعة
+                    </button>
+                  )}
+                  {status !== ReplacementStatus.APPROVED && (
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateStatus(w, ReplacementStatus.APPROVED, noteVal)}
+                      className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-400 text-xs font-bold cursor-pointer"
+                    >
+                      موافقة على الاستبدال
+                    </button>
+                  )}
+                  {status !== ReplacementStatus.COMPLETED && (
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateStatus(w, ReplacementStatus.COMPLETED, noteVal)}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-400 text-xs font-bold cursor-pointer"
+                    >
+                      تم الاستبدال
+                    </button>
+                  )}
+                  {status !== ReplacementStatus.REJECTED && (
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateStatus(w, ReplacementStatus.REJECTED, noteVal)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 text-xs font-bold cursor-pointer"
+                    >
+                      رفض
+                    </button>
+                  )}
+                </div>
               </div>
-              <WarrantyStatusChip statusKey={w.status} />
-            </div>
-
-            <p className="text-xs text-[var(--text-muted)]">
-              طلب: {w.orderNumber} • هاتف: {w.customerPhone}
-              {w.customerEmail ? ` • ${w.customerEmail}` : ''}
-            </p>
-            <p className="text-xs font-semibold">الوصف: {w.issueDescription}</p>
-
-            <input
-              type="text"
-              value={noteVal}
-              onChange={(e) => setNotesMap((prev) => ({ ...prev, [w.id]: e.target.value }))}
-              placeholder="ملاحظة الإدارة للعميل (اختياري)"
-              className="w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-xs"
-            />
-
-            <div className="flex flex-wrap gap-2">
-              {status !== ReplacementStatus.APPROVED && (
-                <button
-                  type="button"
-                  onClick={() => void onUpdateStatus(w, ReplacementStatus.APPROVED, noteVal)}
-                  className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-400 text-xs font-bold cursor-pointer"
-                >
-                  موافقة على الاستبدال
-                </button>
-              )}
-              {status !== ReplacementStatus.COMPLETED && (
-                <button
-                  type="button"
-                  onClick={() => void onUpdateStatus(w, ReplacementStatus.COMPLETED, noteVal)}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-400 text-xs font-bold cursor-pointer"
-                >
-                  تم الاستبدال
-                </button>
-              )}
-              {status !== ReplacementStatus.REJECTED && (
-                <button
-                  type="button"
-                  onClick={() => void onUpdateStatus(w, ReplacementStatus.REJECTED, noteVal)}
-                  className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 text-xs font-bold cursor-pointer"
-                >
-                  رفض
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
 
+interface DevAccessoryRow {
+  id: string;
+  isDefault: boolean;
+  hasRemoteOverride: boolean;
+  active: boolean;
+  titleAr: string;
+  subtitleAr: string;
+  descriptionAr: string;
+  categoryKey: string;
+  priceEgp: number;
+  originalPriceEgp?: number | null;
+  badgeAr?: string | null;
+  featuredDeal: boolean;
+  warrantyMonths: number;
+  imageData?: string | null;
+  imageUrl?: string | null;
+  accentColor: string;
+}
+
+interface DevPackageRow {
+  id: string;
+  isDefault: boolean;
+  hasRemoteOverride: boolean;
+  active: boolean;
+  gameId: string;
+  label: string;
+  amountText: string;
+  bonusText?: string | null;
+  priceEgp: number;
+  popular: boolean;
+  imageData?: string | null;
+}
+
+interface DevGameRow {
+  id: string;
+  isDefault: boolean;
+  hasRemoteOverride: boolean;
+  active: boolean;
+  nameAr: string;
+  nameEn: string;
+  currencyNameAr: string;
+  deliveryTimeAr: string;
+  idPlaceholderAr: string;
+  zonePlaceholderAr: string;
+  requiresServerZone: boolean;
+  accentColor: string;
+  imageData?: string | null;
+  imageUrl?: string | null;
+  packages: DevPackageRow[];
+}
+
 const DeveloperCatalogTab: React.FC<{
-  accessories: ReturnType<typeof useStore>['accessories'];
-  games: ReturnType<typeof useStore>['games'];
-  remoteCatalogItems: ReturnType<typeof useStore>['remoteCatalogItems'];
+  remoteCatalogItems: RemoteCatalogItem[];
   storeSettings: ReturnType<typeof useStore>['storeSettings'];
-  onSaveCatalogItem: (id: string, item: ReturnType<typeof useStore>['remoteCatalogItems'][number]) => Promise<void>;
+  onSaveCatalogItem: (id: string, item: RemoteCatalogItem) => Promise<void>;
   onDeleteCatalogItem: (id: string) => Promise<void>;
-}> = ({ accessories, games, remoteCatalogItems, storeSettings, onSaveCatalogItem, onDeleteCatalogItem }) => {
+}> = ({ remoteCatalogItems, storeSettings, onSaveCatalogItem, onDeleteCatalogItem }) => {
   const [subTab, setSubTab] = useState<'accessories' | 'packages' | 'games'>('accessories');
+  const [search, setSearch] = useState('');
+  const [accCategoryFilter, setAccCategoryFilter] = useState<string>(StoreCategory.ALL);
+  const [pkgGameFilter, setPkgGameFilter] = useState<string>('all');
   const [itemDraft, setItemDraft] = useState<CatalogEditDraft | null>(null);
   const [gameDraft, setGameDraft] = useState<GameEditDraft | null>(null);
 
   const remoteMap = useMemo(() => {
-    const m = new Map<string, (typeof remoteCatalogItems)[number]>();
+    const m = new Map<string, RemoteCatalogItem>();
     remoteCatalogItems.forEach((i) => m.set(i.id, i));
     return m;
   }, [remoteCatalogItems]);
 
+  // Include ALL accessories (active AND hidden/inactive) so developer can re-enable hidden items
+  const allDevAccessories = useMemo<DevAccessoryRow[]>(() => {
+    const accRemoteMap = new Map<string, RemoteCatalogItem>();
+    remoteCatalogItems
+      .filter((i) => i.itemKind === 'accessory')
+      .forEach((i) => accRemoteMap.set(i.id, i));
+
+    const out: DevAccessoryRow[] = [];
+    for (const def of DEFAULT_ACCESSORIES) {
+      const ov = accRemoteMap.get(def.id);
+      if (ov) {
+        out.push({
+          id: def.id,
+          isDefault: true,
+          hasRemoteOverride: true,
+          active: ov.active,
+          titleAr: ov.titleAr || def.titleAr,
+          subtitleAr: ov.subtitleAr ?? def.subtitleAr,
+          descriptionAr: ov.descriptionAr ?? def.descriptionAr,
+          categoryKey: ov.categoryKey?.trim() || def.categoryKey,
+          priceEgp: ov.priceEgp > 0 ? ov.priceEgp : def.priceEgp,
+          originalPriceEgp: ov.originalPriceEgp ?? def.originalPriceEgp,
+          badgeAr: ov.badgeAr ?? def.badgeAr,
+          featuredDeal: ov.featuredDeal,
+          warrantyMonths: ov.warrantyMonths,
+          imageData: ov.imageData ?? def.imageData,
+          imageUrl: def.imageUrl,
+          accentColor: def.accentColor
+        });
+        accRemoteMap.delete(def.id);
+      } else {
+        out.push({
+          id: def.id,
+          isDefault: true,
+          hasRemoteOverride: false,
+          active: true,
+          titleAr: def.titleAr,
+          subtitleAr: def.subtitleAr,
+          descriptionAr: def.descriptionAr,
+          categoryKey: def.categoryKey,
+          priceEgp: def.priceEgp,
+          originalPriceEgp: def.originalPriceEgp,
+          badgeAr: def.badgeAr,
+          featuredDeal: def.featuredDeal,
+          warrantyMonths: def.warrantyMonths,
+          imageData: def.imageData,
+          imageUrl: def.imageUrl,
+          accentColor: def.accentColor
+        });
+      }
+    }
+
+    accRemoteMap.forEach((r) => {
+      const catKey = r.categoryKey?.trim() || StoreCategory.CHARGERS;
+      out.push({
+        id: r.id,
+        isDefault: false,
+        hasRemoteOverride: true,
+        active: r.active,
+        titleAr: r.titleAr,
+        subtitleAr: r.subtitleAr ?? '',
+        descriptionAr: r.descriptionAr ?? '',
+        categoryKey: catKey,
+        priceEgp: r.priceEgp,
+        originalPriceEgp: r.originalPriceEgp,
+        badgeAr: r.badgeAr,
+        featuredDeal: r.featuredDeal,
+        warrantyMonths: r.warrantyMonths,
+        imageData: r.imageData,
+        accentColor: catKey === StoreCategory.WARRANTY ? '#10B981' : '#06B6D4'
+      });
+    });
+    return out;
+  }, [remoteCatalogItems]);
+
+  // Include ALL games and ALL packages (active AND hidden/inactive)
+  const allDevGames = useMemo<DevGameRow[]>(() => {
+    const gameRemoteMap = new Map<string, RemoteCatalogItem>();
+    remoteCatalogItems
+      .filter((i) => i.itemKind === 'game_title')
+      .forEach((i) => gameRemoteMap.set(i.id, i));
+
+    const pkgByGame = new Map<string, Map<string, RemoteCatalogItem>>();
+    remoteCatalogItems
+      .filter((i) => i.itemKind === 'topup_package')
+      .forEach((p) => {
+        const gid = p.gameId?.trim() || 'pubg';
+        if (!pkgByGame.has(gid)) pkgByGame.set(gid, new Map());
+        pkgByGame.get(gid)!.set(p.id, p);
+      });
+
+    const mergeAllPackages = (gameId: string, defaultPkgs: typeof DEFAULT_GAMES[number]['packages']): DevPackageRow[] => {
+      const remotePkgs = new Map(pkgByGame.get(gameId) ?? []);
+      const pkgs: DevPackageRow[] = [];
+      for (const def of defaultPkgs) {
+        const ov = remotePkgs.get(def.id);
+        if (ov) {
+          pkgs.push({
+            id: def.id,
+            isDefault: true,
+            hasRemoteOverride: true,
+            active: ov.active,
+            gameId,
+            label: ov.titleAr || def.label,
+            amountText: ov.amountText ?? def.amountText,
+            bonusText: ov.badgeAr ?? def.bonusText,
+            priceEgp: ov.priceEgp > 0 ? ov.priceEgp : def.priceEgp,
+            popular: ov.featuredDeal,
+            imageData: ov.imageData ?? null
+          });
+          remotePkgs.delete(def.id);
+        } else {
+          pkgs.push({
+            id: def.id,
+            isDefault: true,
+            hasRemoteOverride: false,
+            active: true,
+            gameId,
+            label: def.label,
+            amountText: def.amountText,
+            bonusText: def.bonusText,
+            priceEgp: def.priceEgp,
+            popular: Boolean(def.popular),
+            imageData: null
+          });
+        }
+      }
+      remotePkgs.forEach((r) => {
+        pkgs.push({
+          id: r.id,
+          isDefault: false,
+          hasRemoteOverride: true,
+          active: r.active,
+          gameId,
+          label: r.titleAr,
+          amountText: r.amountText ?? r.titleAr,
+          bonusText: r.badgeAr,
+          priceEgp: r.priceEgp,
+          popular: r.featuredDeal,
+          imageData: r.imageData ?? null
+        });
+      });
+      return pkgs.sort((a, b) => a.priceEgp - b.priceEgp);
+    };
+
+    const out: DevGameRow[] = [];
+    for (const def of DEFAULT_GAMES) {
+      const ov = gameRemoteMap.get(def.id);
+      const isCred = isCredentialTopUpGame(def.id);
+      if (ov) {
+        out.push({
+          id: def.id,
+          isDefault: true,
+          hasRemoteOverride: true,
+          active: ov.active,
+          nameAr: ov.titleAr || def.nameAr,
+          nameEn: ov.nameEn ?? def.nameEn,
+          currencyNameAr: ov.currencyNameAr ?? def.currencyNameAr,
+          deliveryTimeAr: ov.deliveryTimeAr ?? def.deliveryTimeAr,
+          requiresServerZone: isCred ? true : ov.requiresServerZone,
+          idPlaceholderAr: ov.idPlaceholderAr ?? def.idPlaceholderAr,
+          zonePlaceholderAr: ov.zonePlaceholderAr ?? def.zonePlaceholderAr,
+          accentColor: def.accentColor,
+          imageData: ov.imageData ?? def.imageData,
+          imageUrl: def.imageUrl,
+          packages: mergeAllPackages(def.id, def.packages)
+        });
+        gameRemoteMap.delete(def.id);
+      } else {
+        out.push({
+          id: def.id,
+          isDefault: true,
+          hasRemoteOverride: false,
+          active: true,
+          nameAr: def.nameAr,
+          nameEn: def.nameEn,
+          currencyNameAr: def.currencyNameAr,
+          deliveryTimeAr: def.deliveryTimeAr,
+          requiresServerZone: def.requiresServerZone,
+          idPlaceholderAr: def.idPlaceholderAr,
+          zonePlaceholderAr: def.zonePlaceholderAr,
+          accentColor: def.accentColor,
+          imageData: def.imageData,
+          imageUrl: def.imageUrl,
+          packages: mergeAllPackages(def.id, def.packages)
+        });
+      }
+    }
+
+    gameRemoteMap.forEach((r) => {
+      out.push({
+        id: r.id,
+        isDefault: false,
+        hasRemoteOverride: true,
+        active: r.active,
+        nameAr: r.titleAr,
+        nameEn: r.nameEn ?? r.titleAr,
+        currencyNameAr: r.currencyNameAr ?? 'شحن مباشر',
+        deliveryTimeAr: r.deliveryTimeAr ?? 'شحن فوري عبر ID',
+        requiresServerZone: r.requiresServerZone,
+        idPlaceholderAr: r.idPlaceholderAr ?? 'أدخل معرّف اللاعب (Player ID)',
+        zonePlaceholderAr: r.zonePlaceholderAr ?? 'معرف السيرفر (Zone ID)',
+        accentColor: '#22D3EE',
+        imageData: r.imageData,
+        packages: mergeAllPackages(r.id, [])
+      });
+    });
+
+    return out;
+  }, [remoteCatalogItems]);
+
+  const totalPackagesCount = useMemo(
+    () => allDevGames.reduce((acc, g) => acc + g.packages.length, 0),
+    [allDevGames]
+  );
+
+  const accessoryCategoryChoices = useMemo(
+    () => allAccessoryCategoryEntries(storeSettings),
+    [storeSettings]
+  );
+
+  const filteredAccessories = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allDevAccessories.filter((p) => {
+      if (accCategoryFilter !== StoreCategory.ALL && p.categoryKey !== accCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.titleAr.toLowerCase().includes(q) ||
+        p.subtitleAr.toLowerCase().includes(q) ||
+        p.descriptionAr.toLowerCase().includes(q)
+      );
+    });
+  }, [allDevAccessories, accCategoryFilter, search]);
+
+  const filteredGamesForPackages = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allDevGames
+      .filter((g) => pkgGameFilter === 'all' || g.id === pkgGameFilter)
+      .map((g) => ({
+        ...g,
+        packages: !q
+          ? g.packages
+          : g.packages.filter(
+              (pkg) =>
+                pkg.label.toLowerCase().includes(q) ||
+                pkg.amountText.toLowerCase().includes(q) ||
+                g.nameAr.toLowerCase().includes(q)
+            )
+      }))
+      .filter((g) => g.packages.length > 0);
+  }, [allDevGames, pkgGameFilter, search]);
+
+  const filteredGames = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return allDevGames;
+    return allDevGames.filter(
+      (g) =>
+        g.nameAr.toLowerCase().includes(q) ||
+        g.nameEn.toLowerCase().includes(q) ||
+        g.currencyNameAr.toLowerCase().includes(q)
+    );
+  }, [allDevGames, search]);
+
+  const gamesForModal = useMemo(
+    () =>
+      allDevGames.map((g) => ({
+        id: g.id,
+        nameAr: g.nameAr,
+        nameEn: g.nameEn,
+        currencyNameAr: g.currencyNameAr,
+        deliveryTimeAr: g.deliveryTimeAr,
+        requiresServerZone: g.requiresServerZone,
+        idPlaceholderAr: g.idPlaceholderAr,
+        zonePlaceholderAr: g.zonePlaceholderAr,
+        accentColor: g.accentColor,
+        imageData: g.imageData,
+        imageUrl: g.imageUrl,
+        packages: []
+      })),
+    [allDevGames]
+  );
+
+  const toggleAccessoryActive = (p: DevAccessoryRow) =>
+    onSaveCatalogItem(p.id, {
+      id: p.id,
+      itemKind: 'accessory',
+      titleAr: p.titleAr,
+      subtitleAr: p.subtitleAr || null,
+      descriptionAr: p.descriptionAr || null,
+      categoryKey: p.categoryKey,
+      priceEgp: p.priceEgp,
+      originalPriceEgp: p.originalPriceEgp ?? null,
+      badgeAr: p.badgeAr ?? null,
+      imageData: p.imageData ?? null,
+      featuredDeal: p.featuredDeal,
+      warrantyMonths: p.warrantyMonths,
+      requiresServerZone: false,
+      active: !p.active
+    });
+
+  const togglePackageActive = (pkg: DevPackageRow) =>
+    onSaveCatalogItem(pkg.id, {
+      id: pkg.id,
+      itemKind: 'topup_package',
+      titleAr: pkg.label,
+      gameId: pkg.gameId,
+      amountText: pkg.amountText || pkg.label,
+      priceEgp: pkg.priceEgp,
+      badgeAr: pkg.bonusText ?? null,
+      imageData: pkg.imageData ?? null,
+      featuredDeal: pkg.popular,
+      warrantyMonths: 0,
+      requiresServerZone: false,
+      active: !pkg.active
+    });
+
+  const toggleGameActive = (g: DevGameRow) =>
+    onSaveCatalogItem(g.id, {
+      id: g.id,
+      itemKind: 'game_title',
+      titleAr: g.nameAr,
+      nameEn: g.nameEn,
+      currencyNameAr: g.currencyNameAr,
+      deliveryTimeAr: g.deliveryTimeAr,
+      idPlaceholderAr: g.idPlaceholderAr,
+      zonePlaceholderAr: g.zonePlaceholderAr,
+      requiresServerZone: g.requiresServerZone,
+      imageData: g.imageData ?? null,
+      priceEgp: 0,
+      featuredDeal: false,
+      warrantyMonths: 0,
+      active: !g.active
+    });
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {[
-            { id: 'accessories', label: `الإكسسوارات (${accessories.length})` },
-            { id: 'packages', label: 'باقات الألعاب' },
-            { id: 'games', label: `الألعاب (${games.length})` }
+            { id: 'accessories', label: `الإكسسوارات (${allDevAccessories.length})` },
+            { id: 'packages', label: `باقات الألعاب (${totalPackagesCount})` },
+            { id: 'games', label: `الألعاب (${allDevGames.length})` }
           ].map((t) => (
             <button
               key={t.id}
@@ -785,8 +1656,12 @@ const DeveloperCatalogTab: React.FC<{
                 titleAr: '',
                 subtitleAr: '',
                 descriptionAr: '',
-                categoryKey: StoreCategory.CHARGERS,
-                gameId: games[0]?.id ?? 'pubg',
+                categoryKey:
+                  accCategoryFilter !== StoreCategory.ALL
+                    ? accCategoryFilter
+                    : StoreCategory.CHARGERS,
+                gameId:
+                  pkgGameFilter !== 'all' ? pkgGameFilter : (allDevGames[0]?.id ?? 'pubg'),
                 amountText: '',
                 priceText: '',
                 originalPriceText: '',
@@ -809,28 +1684,150 @@ const DeveloperCatalogTab: React.FC<{
         </button>
       </div>
 
+      {/* Search & Sub-Filters */}
+      <div className="space-y-2.5">
+        <div className="relative">
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={
+              subTab === 'accessories'
+                ? 'ابحث عن منتج إكسسوار...'
+                : subTab === 'packages'
+                  ? 'ابحث عن باقة أو لعبة...'
+                  : 'ابحث عن لعبة...'
+            }
+            className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-3 py-2 text-xs"
+          />
+        </div>
+
+        {subTab === 'accessories' && (
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <button
+              type="button"
+              onClick={() => setAccCategoryFilter(StoreCategory.ALL)}
+              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                accCategoryFilter === StoreCategory.ALL
+                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                  : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-muted)]'
+              }`}
+            >
+              كل الأقسام
+            </button>
+            {accessoryCategoryChoices.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setAccCategoryFilter(key)}
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  accCategoryFilter === key
+                    ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300'
+                    : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-muted)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {subTab === 'packages' && (
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <button
+              type="button"
+              onClick={() => setPkgGameFilter('all')}
+              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                pkgGameFilter === 'all'
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                  : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-muted)]'
+              }`}
+            >
+              كل الألعاب
+            </button>
+            {allDevGames.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setPkgGameFilter(g.id)}
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  pkgGameFilter === g.id
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                    : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-muted)]'
+                }`}
+              >
+                {g.nameAr}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {subTab === 'accessories' && (
         <div className="space-y-2">
-          {accessories.map((p) => {
+          {filteredAccessories.map((p) => {
             const hasRemote = remoteMap.has(p.id);
             return (
               <div
                 key={p.id}
-                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
+                className={`rounded-2xl bg-[var(--bg-card)] border p-3.5 flex items-center justify-between gap-3 ${
+                  p.active ? 'border-[var(--border-color)]' : 'border-rose-500/40 opacity-80'
+                }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-cyan-500/15 text-[var(--primary)] flex items-center justify-center shrink-0">
-                    <ShoppingBag className="w-5 h-5" />
-                  </div>
+                  {p.imageData || p.imageUrl ? (
+                    <StoreCatalogImage
+                      imageData={p.imageData}
+                      imageUrl={p.imageUrl}
+                      categoryKey={p.categoryKey}
+                      accentColor={p.accentColor}
+                      alt={p.titleAr}
+                      className="w-11 h-11 rounded-xl shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-xl bg-cyan-500/15 text-[var(--primary)] flex items-center justify-center shrink-0">
+                      <ShoppingBag className="w-5 h-5" />
+                    </div>
+                  )}
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold truncate">{p.titleAr}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-extrabold truncate">{p.titleAr}</p>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          p.active
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-rose-500/15 text-rose-400'
+                        }`}
+                      >
+                        {p.active ? 'ظاهر' : 'مخفي'}
+                      </span>
+                      {p.featuredDeal && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                          مميز
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-[var(--primary)] font-bold">
                       {formatEgp(p.priceEgp)}
+                      {` • ${labelForCategoryKey(storeSettings, p.categoryKey)}`}
                       {p.warrantyMonths > 0 ? ' • ضمان سنة' : ''}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title={p.active ? 'إخفاء من المتجر' : 'إظهار في المتجر'}
+                    onClick={() => void toggleAccessoryActive(p)}
+                    className={`p-2 rounded-xl cursor-pointer ${
+                      p.active
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-slate-500/20 text-slate-300'
+                    }`}
+                  >
+                    {p.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -851,7 +1848,7 @@ const DeveloperCatalogTab: React.FC<{
                         imageData: p.imageData ?? '',
                         featuredDeal: p.featuredDeal,
                         warrantyMonths: p.warrantyMonths,
-                        active: true
+                        active: p.active
                       })
                     }
                     className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
@@ -861,10 +1858,11 @@ const DeveloperCatalogTab: React.FC<{
                   {hasRemote && (
                     <button
                       type="button"
+                      title={p.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
                       onClick={() => void onDeleteCatalogItem(p.id)}
                       className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {p.isDefault ? <RotateCcw className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
                     </button>
                   )}
                 </div>
@@ -876,23 +1874,73 @@ const DeveloperCatalogTab: React.FC<{
 
       {subTab === 'packages' && (
         <div className="space-y-4">
-          {games.map((g) => (
+          {filteredGamesForPackages.map((g) => (
             <div key={g.id} className="space-y-2">
-              <h4 className="text-xs font-extrabold text-amber-400">{g.nameAr}</h4>
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-extrabold text-amber-400">
+                  {g.nameAr} ({g.packages.length})
+                </h4>
+                {!g.active && (
+                  <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 text-[10px] font-bold">
+                    اللعبة مخفية
+                  </span>
+                )}
+              </div>
               {g.packages.map((pkg) => {
                 const hasRemote = remoteMap.has(pkg.id);
                 return (
                   <div
                     key={pkg.id}
-                    className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3 flex items-center justify-between gap-3"
+                    className={`rounded-2xl bg-[var(--bg-card)] border p-3 flex items-center justify-between gap-3 ${
+                      pkg.active ? 'border-[var(--border-color)]' : 'border-rose-500/40 opacity-80'
+                    }`}
                   >
-                    <div>
-                      <p className="text-xs font-extrabold">{pkg.label}</p>
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        {pkg.amountText} • <strong className="text-amber-400">{formatEgp(pkg.priceEgp)}</strong>
-                      </p>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {pkg.imageData && (
+                        <img
+                          src={pkg.imageData}
+                          alt={pkg.label}
+                          className="w-9 h-9 rounded-lg object-cover shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-xs font-extrabold">{pkg.label}</p>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              pkg.active
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'bg-rose-500/15 text-rose-400'
+                            }`}
+                          >
+                            {pkg.active ? 'ظاهر' : 'مخفي'}
+                          </span>
+                          {pkg.popular && (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                              الأكثر طلباً
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          {pkg.amountText} •{' '}
+                          <strong className="text-amber-400">{formatEgp(pkg.priceEgp)}</strong>
+                          {pkg.bonusText ? ` • ${pkg.bonusText}` : ''}
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        title={pkg.active ? 'إخفاء الباقة' : 'إظهار الباقة'}
+                        onClick={() => void togglePackageActive(pkg)}
+                        className={`p-2 rounded-xl cursor-pointer ${
+                          pkg.active
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-slate-500/20 text-slate-300'
+                        }`}
+                      >
+                        {pkg.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -908,10 +1956,10 @@ const DeveloperCatalogTab: React.FC<{
                             priceText: String(Math.round(pkg.priceEgp)),
                             originalPriceText: '',
                             badgeAr: pkg.bonusText ?? '',
-                            imageData: '',
-                            featuredDeal: Boolean(pkg.popular),
+                            imageData: pkg.imageData ?? '',
+                            featuredDeal: pkg.popular,
                             warrantyMonths: 0,
-                            active: true
+                            active: pkg.active
                           })
                         }
                         className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
@@ -921,10 +1969,15 @@ const DeveloperCatalogTab: React.FC<{
                       {hasRemote && (
                         <button
                           type="button"
+                          title={pkg.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
                           onClick={() => void onDeleteCatalogItem(pkg.id)}
                           className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          {pkg.isDefault ? (
+                            <RotateCcw className="w-4 h-4" />
+                          ) : (
+                            <Trash2 className="w-4 h-4" />
+                          )}
                         </button>
                       )}
                     </div>
@@ -938,25 +1991,62 @@ const DeveloperCatalogTab: React.FC<{
 
       {subTab === 'games' && (
         <div className="space-y-2">
-          {games.map((g) => {
+          {filteredGames.map((g) => {
             const hasRemote = remoteMap.has(g.id);
             return (
               <div
                 key={g.id}
-                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
+                className={`rounded-2xl bg-[var(--bg-card)] border p-3.5 flex items-center justify-between gap-3 ${
+                  g.active ? 'border-[var(--border-color)]' : 'border-rose-500/40 opacity-80'
+                }`}
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
-                    <Gamepad2 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-extrabold">{g.nameAr}</p>
+                <div className="flex items-center gap-3 min-w-0">
+                  {g.imageData || g.imageUrl ? (
+                    <StoreCatalogImage
+                      imageData={g.imageData}
+                      imageUrl={g.imageUrl}
+                      categoryKey={StoreCategory.GAME_TOPUP}
+                      accentColor={g.accentColor}
+                      alt={g.nameAr}
+                      className="w-11 h-11 rounded-xl shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
+                      <Gamepad2 className="w-5 h-5" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-extrabold truncate">{g.nameAr}</p>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          g.active
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-rose-500/15 text-rose-400'
+                        }`}
+                      >
+                        {g.active ? 'ظاهرة' : 'مخفية'}
+                      </span>
+                    </div>
                     <p className="text-[11px] text-[var(--text-muted)]">
                       {g.currencyNameAr} • {g.packages.length} باقات
+                      {g.requiresServerZone ? ' • تتطلب حقل ثاني' : ''}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title={g.active ? 'إخفاء اللعبة' : 'إظهار اللعبة'}
+                    onClick={() => void toggleGameActive(g)}
+                    className={`p-2 rounded-xl cursor-pointer ${
+                      g.active
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-slate-500/20 text-slate-300'
+                    }`}
+                  >
+                    {g.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -970,7 +2060,7 @@ const DeveloperCatalogTab: React.FC<{
                         zonePlaceholderAr: g.zonePlaceholderAr,
                         requiresServerZone: g.requiresServerZone,
                         imageData: g.imageData ?? '',
-                        active: true
+                        active: g.active
                       })
                     }
                     className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
@@ -980,10 +2070,11 @@ const DeveloperCatalogTab: React.FC<{
                   {hasRemote && (
                     <button
                       type="button"
+                      title={g.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
                       onClick={() => void onDeleteCatalogItem(g.id)}
                       className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {g.isDefault ? <RotateCcw className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
                     </button>
                   )}
                 </div>
@@ -996,7 +2087,7 @@ const DeveloperCatalogTab: React.FC<{
       <CatalogItemEditorModal
         key={itemDraft?.id ?? (itemDraft ? `new-${itemDraft.itemKind}` : 'closed-item')}
         draft={itemDraft}
-        games={games}
+        games={gamesForModal}
         storeSettings={storeSettings}
         onClose={() => setItemDraft(null)}
         onSave={onSaveCatalogItem}
