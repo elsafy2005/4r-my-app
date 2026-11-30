@@ -10,6 +10,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -20,7 +21,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { StoreConfig } from '../config/storeConfig';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CartItem,
   CartItemType,
@@ -44,6 +45,7 @@ import {
   TicketMessage,
   TicketSenderRole,
   TicketStatus,
+  UserDirectNotification,
   UserProfile,
   WarrantyReplacementRequest
 } from '../types/store';
@@ -56,6 +58,27 @@ function nonEmptyOrUndefined(val: string | null | undefined, maxLen: number): st
 
 function safeTimestampMs(ts?: Timestamp | null): number {
   return ts ? ts.toMillis() : 0;
+}
+
+function isValidDocId(id: string): boolean {
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
+function cleanPromoCodeKey(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code ?? '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return code === 'permission-denied' || /permission[-_ ]denied|missing or insufficient permissions/i.test(msg);
+}
+
+function safeListenError(err: unknown, op: OperationType, path: string): void {
+  if (!auth.currentUser && isPermissionDeniedError(err)) {
+    return;
+  }
+  handleFirestoreError(err, op, path);
 }
 
 export const storeRepository = {
@@ -95,10 +118,16 @@ export const storeRepository = {
             d.categoryLabels && typeof d.categoryLabels === 'object' ? (d.categoryLabels as Record<string, string>) : {},
           customCategories:
             d.customCategories && typeof d.customCategories === 'object' ? (d.customCategories as Record<string, string>) : {},
+          disabledDefaultPromos: Array.isArray(d.disabledDefaultPromos)
+            ? d.disabledDefaultPromos
+                .filter((x): x is string => typeof x === 'string' && x.trim().length >= 2)
+                .map((x) => cleanPromoCodeKey(x))
+                .filter(Boolean)
+            : [],
           updatedAt: d.updatedAt as Timestamp | undefined
         });
       },
-      (err) => handleFirestoreError(err, OperationType.GET, path)
+      (err) => safeListenError(err, OperationType.GET, path)
     );
   },
 
@@ -148,6 +177,7 @@ export const storeRepository = {
         const list: PromoCodeV2[] = snap.docs.map((docSnap) => {
           const d = docSnap.data();
           return {
+            id: docSnap.id,
             code: String(d.code ?? docSnap.id).toUpperCase(),
             discountPercent: typeof d.discountPercent === 'number' ? d.discountPercent : 10,
             maxUses: typeof d.maxUses === 'number' ? d.maxUses : 0,
@@ -159,7 +189,7 @@ export const storeRepository = {
         });
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -285,7 +315,7 @@ export const storeRepository = {
         });
         onData(items);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -300,7 +330,7 @@ export const storeRepository = {
         );
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -315,7 +345,43 @@ export const storeRepository = {
         }
         onData(mapUserProfileDoc(snap.id, snap.data()));
       },
-      (err) => handleFirestoreError(err, OperationType.GET, path)
+      (err) => safeListenError(err, OperationType.GET, path)
+    );
+  },
+
+  observeUserNotifications(
+    uid: string,
+    onData: (items: UserDirectNotification[]) => void
+  ): Unsubscribe {
+    const path = `users/${uid}/notifications`;
+    const q = query(collection(db, 'users', uid, 'notifications'), orderBy('timestamp', 'desc'));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list: UserDirectNotification[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const rawType = String(d.type ?? 'direct_message');
+          const safeType: UserDirectNotification['type'] =
+            rawType === 'order_update' || rawType === 'reward_update' || rawType === 'alert'
+              ? rawType
+              : 'direct_message';
+          return {
+            id: docSnap.id,
+            userId: String(d.userId ?? uid),
+            title: String(d.title ?? 'رسالة من إدارة 4R ONLINE'),
+            message: String(d.message ?? d.body ?? ''),
+            body: d.body ? String(d.body) : null,
+            type: safeType,
+            promoCode: d.promoCode ? String(d.promoCode) : null,
+            senderName: d.senderName ? String(d.senderName) : null,
+            isRead: Boolean(d.isRead ?? d.read),
+            timestamp: (d.timestamp ?? d.createdAt) as Timestamp | undefined,
+            createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined
+          };
+        });
+        onData(list);
+      },
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -333,7 +399,7 @@ export const storeRepository = {
           .sort((a, b) => safeTimestampMs(b.timestamp) - safeTimestampMs(a.timestamp));
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -359,7 +425,7 @@ export const storeRepository = {
         });
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -375,7 +441,7 @@ export const storeRepository = {
         });
         onData(ids);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -388,7 +454,7 @@ export const storeRepository = {
         const list = snap.docs.map((docSnap) => mapTicketDoc(docSnap.id, docSnap.data()));
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -419,7 +485,7 @@ export const storeRepository = {
         });
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -434,7 +500,7 @@ export const storeRepository = {
       (snap) => {
         onData(snap.docs.map((docSnap) => mapWarrantyDoc(docSnap.id, docSnap.data())));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -456,7 +522,7 @@ export const storeRepository = {
           updatedAt: d.updatedAt as Timestamp | undefined
         });
       },
-      (err) => handleFirestoreError(err, OperationType.GET, path)
+      (err) => safeListenError(err, OperationType.GET, path)
     );
   },
 
@@ -471,7 +537,7 @@ export const storeRepository = {
         list.sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -485,7 +551,7 @@ export const storeRepository = {
           .sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -501,7 +567,7 @@ export const storeRepository = {
           .sort((a, b) => safeTimestampMs(b.timestamp) - safeTimestampMs(a.timestamp));
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -517,7 +583,7 @@ export const storeRepository = {
         );
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -535,7 +601,7 @@ export const storeRepository = {
         );
         onData(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, path)
+      (err) => safeListenError(err, OperationType.LIST, path)
     );
   },
 
@@ -1041,9 +1107,12 @@ export const storeRepository = {
     senderRole: TicketSenderRole;
     senderName: string;
     body: string;
+    ticketSubject?: string;
   }): Promise<void> {
-    const { customerUid, ticketId, senderUid, senderRole, senderName, body } = params;
+    const { customerUid, ticketId, senderUid, senderRole, senderName, body, ticketSubject } = params;
     const cleanBody = body.trim().slice(0, 1000);
+    if (!cleanBody) return;
+    const cleanSenderName = (senderName.trim() || (senderRole === TicketSenderRole.ADMIN ? 'إدارة 4R ONLINE' : 'عميل 4R')).slice(0, 80);
     const ticketRef = doc(db, 'users', customerUid, 'tickets', ticketId);
     const msgRef = doc(collection(db, 'users', customerUid, 'tickets', ticketId, 'messages'));
     const isAdminSender = senderRole === TicketSenderRole.ADMIN;
@@ -1054,7 +1123,7 @@ export const storeRepository = {
         ticketId,
         senderId: senderUid,
         senderRole,
-        senderName: (senderName.trim() || (isAdminSender ? 'مطور 4R' : 'عميل 4R')).slice(0, 80),
+        senderName: cleanSenderName,
         body: cleanBody,
         createdAt: serverTimestamp()
       });
@@ -1065,9 +1134,135 @@ export const storeRepository = {
         unreadForCustomer: isAdminSender,
         updatedAt: serverTimestamp()
       });
+      if (isAdminSender) {
+        const notifRef = doc(collection(db, 'users', customerUid, 'notifications'));
+        batch.set(notifRef, {
+          userId: customerUid,
+          title: (ticketSubject?.trim() ? `رد الإدارة: ${ticketSubject.trim()}` : 'رد جديد من إدارة 4R ONLINE').slice(0, 120),
+          message: cleanBody,
+          body: cleanBody,
+          type: 'direct_message',
+          senderName: cleanSenderName,
+          isRead: false,
+          read: false,
+          timestamp: serverTimestamp(),
+          createdAt: serverTimestamp()
+        });
+      }
       await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${customerUid}/tickets/${ticketId}`);
+    }
+  },
+
+  async markTicketRead(ticket: SupportTicket, adminMode: boolean): Promise<void> {
+    const needsClear = adminMode ? ticket.unreadForAdmin : ticket.unreadForCustomer;
+    if (!needsClear || !ticket.userId || !ticket.id) return;
+    const path = `users/${ticket.userId}/tickets/${ticket.id}`;
+    try {
+      await updateDoc(doc(db, 'users', ticket.userId, 'tickets', ticket.id), {
+        status: ticket.status || TicketStatus.OPEN,
+        lastMessage: (ticket.lastMessage || 'تمت القراءة').slice(0, 500),
+        unreadForAdmin: adminMode ? false : ticket.unreadForAdmin,
+        unreadForCustomer: adminMode ? ticket.unreadForCustomer : false,
+        updatedAt: serverTimestamp()
+      });
+    } catch {
+      // Non-blocking read receipt
+    }
+    void path;
+  },
+
+  async markUserNotificationRead(uid: string, notificationId: string): Promise<void> {
+    if (!uid || !notificationId) return;
+    try {
+      await updateDoc(doc(db, 'users', uid, 'notifications', notificationId), {
+        isRead: true,
+        read: true
+      });
+    } catch {
+      // Non-blocking read marker
+    }
+  },
+
+  async sendDirectMessageToCustomerAdmin(params: {
+    customerUid: string;
+    customerName?: string | null;
+    customerEmail?: string | null;
+    senderUid: string;
+    senderName: string;
+    title: string;
+    message: string;
+    promoCode?: string | null;
+  }): Promise<void> {
+    const {
+      customerUid,
+      customerName,
+      customerEmail,
+      senderUid,
+      senderName,
+      title,
+      message,
+      promoCode
+    } = params;
+    const cleanTitle = title.trim().slice(0, 120);
+    const cleanMessage = message.trim().slice(0, 1000);
+    const cleanSender = (senderName.trim() || 'إدارة 4R ONLINE').slice(0, 80);
+    const optPromo = promoCode ? cleanPromoCodeKey(promoCode) : undefined;
+    const notifRef = doc(collection(db, 'users', customerUid, 'notifications'));
+    const ticketRef = doc(collection(db, 'users', customerUid, 'tickets'));
+    const msgRef = doc(collection(db, 'users', customerUid, 'tickets', ticketRef.id, 'messages'));
+    const path = `users/${customerUid}/notifications/${notifRef.id}`;
+
+    try {
+      const batch = writeBatch(db);
+      const notifPayload: Record<string, unknown> = {
+        userId: customerUid,
+        title: cleanTitle,
+        message: cleanMessage,
+        body: cleanMessage,
+        type: 'direct_message',
+        senderName: cleanSender,
+        isRead: false,
+        read: false,
+        timestamp: serverTimestamp(),
+        createdAt: serverTimestamp()
+      };
+      if (optPromo && optPromo.length >= 2) notifPayload.promoCode = optPromo;
+      batch.set(notifRef, notifPayload);
+
+      const ticketPayload: Record<string, unknown> = {
+        userId: customerUid,
+        orderId: 'direct_admin_msg',
+        orderNumber: 'رسالة من الإدارة',
+        orderTotal: 0,
+        paymentMethod: 'support',
+        subject: cleanTitle,
+        status: TicketStatus.ANSWERED,
+        lastMessage: cleanMessage.slice(0, 500),
+        unreadForAdmin: false,
+        unreadForCustomer: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      const optEmail = nonEmptyOrUndefined(customerEmail, 120);
+      if (optEmail) ticketPayload.customerEmail = optEmail;
+      const optName = nonEmptyOrUndefined(customerName, 80);
+      if (optName) ticketPayload.customerName = optName;
+      batch.set(ticketRef, ticketPayload);
+
+      batch.set(msgRef, {
+        ticketId: ticketRef.id,
+        senderId: senderUid,
+        senderRole: TicketSenderRole.ADMIN,
+        senderName: cleanSender,
+        body: cleanMessage,
+        createdAt: serverTimestamp()
+      });
+
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
     }
   },
 
@@ -1081,7 +1276,7 @@ export const storeRepository = {
     try {
       await updateDoc(doc(db, 'users', customerUid, 'tickets', ticketId), {
         status: newStatus,
-        lastMessage: ticket.lastMessage.slice(0, 500),
+        lastMessage: (ticket.lastMessage || 'تحديث الحالة').slice(0, 500),
         unreadForAdmin: ticket.unreadForAdmin,
         unreadForCustomer: ticket.unreadForCustomer,
         updatedAt: serverTimestamp()
@@ -1221,23 +1416,54 @@ export const storeRepository = {
     }
   },
 
+  async adjustUserPointsDeltaAdmin(uid: string, delta: number): Promise<void> {
+    const path = `users/${uid}`;
+    const userRef = doc(db, 'users', uid);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(userRef);
+        if (!snap.exists()) return;
+        const cur = typeof snap.data()?.points === 'number' ? snap.data().points : 0;
+        const next = Math.max(0, Math.min(1000000, Math.round(cur + delta)));
+        tx.update(userRef, {
+          points: next,
+          updatedAt: serverTimestamp()
+        });
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  },
+
   async grantReferralRewardAdmin(
     invitedUser: UserProfile,
     inviterUser: UserProfile
   ): Promise<void> {
     const path = `users/${invitedUser.uid}`;
+    const invitedRef = doc(db, 'users', invitedUser.uid);
+    const inviterRef = doc(db, 'users', inviterUser.uid);
     try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'users', inviterUser.uid), {
-        points: Math.min(1000000, inviterUser.points + 30),
-        updatedAt: serverTimestamp()
+      await runTransaction(db, async (tx) => {
+        const invitedSnap = await tx.get(invitedRef);
+        const inviterSnap = await tx.get(inviterRef);
+        if (!invitedSnap.exists() || !inviterSnap.exists()) {
+          throw new Error('تعذر العثور على حساب المدعو أو الداعي.');
+        }
+        if (invitedSnap.data()?.referralRewarded === true) {
+          throw new Error('تم صرف مكافأة هذه الدعوة بالفعل.');
+        }
+        const inviterPts = Number(inviterSnap.data()?.points ?? 0);
+        const invitedPts = Number(invitedSnap.data()?.points ?? 0);
+        tx.update(inviterRef, {
+          points: Math.min(1000000, Math.max(0, inviterPts + 30)),
+          updatedAt: serverTimestamp()
+        });
+        tx.update(invitedRef, {
+          points: Math.min(1000000, Math.max(0, invitedPts + 20)),
+          referralRewarded: true,
+          updatedAt: serverTimestamp()
+        });
       });
-      batch.update(doc(db, 'users', invitedUser.uid), {
-        points: Math.min(1000000, invitedUser.points + 20),
-        referralRewarded: true,
-        updatedAt: serverTimestamp()
-      });
-      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -1248,53 +1474,84 @@ export const storeRepository = {
     nextStatus: RedemptionStatus.COMPLETED | RedemptionStatus.REJECTED
   ): Promise<string | null> {
     const path = `redemption_requests/${req.id}`;
+    const reqRef = doc(db, 'redemption_requests', req.id);
+    const userRef = doc(db, 'users', req.userId);
     try {
-      const batch = writeBatch(db);
-      let issuedCode: string | null = req.generatedPromoCode?.trim().toUpperCase() || null;
-
-      if (nextStatus === RedemptionStatus.COMPLETED) {
-        const userRef = doc(db, 'users', req.userId);
-        const userSnap = await getDoc(userRef);
-        if (userSnap.exists()) {
-          const curPts = Number(userSnap.data().points ?? 0);
-          batch.update(userRef, {
-            points: Math.max(0, curPts - req.pointsDeducted),
-            updatedAt: serverTimestamp()
-          });
+      return await runTransaction(db, async (tx) => {
+        const reqSnap = await tx.get(reqRef);
+        if (!reqSnap.exists()) {
+          throw new Error('طلب الاسترداد غير موجود.');
+        }
+        const reqData = reqSnap.data();
+        if (reqData.status !== RedemptionStatus.PENDING) {
+          throw new Error('تمت معالجة هذا الطلب مسبقاً.');
         }
 
-        const isPromoReward = req.rewardType === 'promo_code' || (req.discountPercent ?? 0) > 0;
-        if (isPromoReward) {
-          const pct = Math.min(50, Math.max(5, Math.round(req.discountPercent || 20)));
-          if (!issuedCode) {
-            issuedCode = generateRedeemedPromoCode(pct);
+        let issuedCode: string | null =
+          (typeof reqData.generatedPromoCode === 'string' && reqData.generatedPromoCode.trim().toUpperCase()) ||
+          req.generatedPromoCode?.trim().toUpperCase() ||
+          null;
+
+        if (nextStatus === RedemptionStatus.COMPLETED) {
+          const userSnap = await tx.get(userRef);
+          if (userSnap.exists()) {
+            const curPts = Number(userSnap.data()?.points ?? 0);
+            tx.update(userRef, {
+              points: Math.max(0, curPts - req.pointsDeducted),
+              updatedAt: serverTimestamp()
+            });
           }
-          batch.set(doc(db, 'promo_codes', issuedCode), {
-            code: issuedCode,
-            discountPercent: pct,
-            maxUses: 1,
-            usedCount: 0,
-            isActive: true,
-            assignedToUserId: req.userId,
-            updatedAt: serverTimestamp()
+
+          const isPromoReward = req.rewardType === 'promo_code' || (req.discountPercent ?? 0) > 0;
+          if (isPromoReward) {
+            const pct = Math.min(50, Math.max(5, Math.round(req.discountPercent || 20)));
+            if (!issuedCode || !isValidDocId(issuedCode)) {
+              issuedCode = generateRedeemedPromoCode(pct);
+            }
+            tx.set(doc(db, 'promo_codes', issuedCode), {
+              code: issuedCode,
+              discountPercent: pct,
+              maxUses: 1,
+              usedCount: 0,
+              isActive: true,
+              assignedToUserId: req.userId,
+              updatedAt: serverTimestamp()
+            });
+          }
+
+          const reqUpdate: Record<string, unknown> = {
+            status: RedemptionStatus.COMPLETED,
+            timestamp: serverTimestamp()
+          };
+          if (issuedCode) reqUpdate.generatedPromoCode = issuedCode;
+          tx.update(reqRef, reqUpdate);
+
+          const notifRef = doc(collection(db, 'users', req.userId, 'notifications'));
+          tx.set(notifRef, {
+            userId: req.userId,
+            title: 'تم تنفيذ طلب استرداد النقاط',
+            message: issuedCode
+              ? `تم تسليم مكافأة "${req.rewardTitle}" — كود الخصم الخاص بك: ${issuedCode}`
+              : `تمت الموافقة وتنفيذ مكافأة "${req.rewardTitle}" بنجاح.`,
+            body: issuedCode
+              ? `تم تسليم مكافأة "${req.rewardTitle}" — كود الخصم الخاص بك: ${issuedCode}`
+              : `تمت الموافقة وتنفيذ مكافأة "${req.rewardTitle}" بنجاح.`,
+            type: 'reward_update',
+            ...(issuedCode ? { promoCode: issuedCode } : {}),
+            senderName: 'إدارة 4R ONLINE',
+            isRead: false,
+            read: false,
+            timestamp: serverTimestamp(),
+            createdAt: serverTimestamp()
+          });
+        } else {
+          tx.update(reqRef, {
+            status: RedemptionStatus.REJECTED,
+            timestamp: serverTimestamp()
           });
         }
-
-        const reqUpdate: Record<string, unknown> = {
-          status: RedemptionStatus.COMPLETED,
-          timestamp: serverTimestamp()
-        };
-        if (issuedCode) reqUpdate.generatedPromoCode = issuedCode;
-        batch.update(doc(db, 'redemption_requests', req.id), reqUpdate);
-      } else {
-        batch.update(doc(db, 'redemption_requests', req.id), {
-          status: RedemptionStatus.REJECTED,
-          timestamp: serverTimestamp()
-        });
-      }
-
-      await batch.commit();
-      return issuedCode;
+        return issuedCode;
+      });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -1329,6 +1586,67 @@ export const storeRepository = {
     }
   },
 
+  async seedDefaultRewardsAdmin(): Promise<void> {
+    const defaults: Array<{ id: string; item: Omit<RewardItem, 'id'> }> = [
+      {
+        id: 'reward_hydrogel_free',
+        item: {
+          title: 'اسكرينة هيدروجيل أصلية مجانية',
+          description: 'تركيب اسكرينة حماية هيدروجيل أمامية لأي هاتف مجاناً.',
+          requiredPoints: 150,
+          type: 'free_item',
+          discountPercent: 0,
+          isActive: true
+        }
+      },
+      {
+        id: 'reward_cable_free',
+        item: {
+          title: 'كابل شحن سريع هدية',
+          description: 'كابل شحن سريع PD / Type-C أو Lightning مجاناً عند استبدال النقاط.',
+          requiredPoints: 280,
+          type: 'free_item',
+          discountPercent: 0,
+          isActive: true
+        }
+      },
+      {
+        id: 'reward_promo_25',
+        item: {
+          title: 'برومو كود خصم 25%',
+          description: 'توليد كود خصم فوري بقيمة 25% صالح لطلبك القادم.',
+          requiredPoints: 200,
+          type: 'promo_code',
+          discountPercent: 25,
+          isActive: true
+        }
+      },
+      {
+        id: 'reward_promo_50',
+        item: {
+          title: 'برومو كود خصم 50% VIP',
+          description: 'توليد كود خصم VIP بقيمة 50% على الإكسسوارات أو خدمات المتجر.',
+          requiredPoints: 450,
+          type: 'promo_code',
+          discountPercent: 50,
+          isActive: true
+        }
+      }
+    ];
+    try {
+      const batch = writeBatch(db);
+      defaults.forEach(({ id, item }) => {
+        batch.set(doc(db, 'rewards', id), {
+          ...item,
+          updatedAt: serverTimestamp()
+        });
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'rewards');
+    }
+  },
+
   async deleteRewardAdmin(rewardId: string): Promise<void> {
     const path = `rewards/${rewardId}`;
     try {
@@ -1338,9 +1656,73 @@ export const storeRepository = {
     }
   },
 
+  async setDefaultPromoDisabled(code: string, disable: boolean): Promise<void> {
+    const cleanCode = cleanPromoCodeKey(code);
+    if (cleanCode.length < 2) return;
+    const settingsRef = doc(db, 'store_settings', 'main');
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(settingsRef);
+        const existing = snap.exists() ? snap.data() : {};
+        const prevList: string[] = Array.isArray(existing.disabledDefaultPromos)
+          ? existing.disabledDefaultPromos
+              .filter((x): x is string => typeof x === 'string')
+              .map((x) => cleanPromoCodeKey(x))
+              .filter((x) => x.length >= 2)
+          : [];
+        const nextSet = new Set(prevList);
+        if (disable) nextSet.add(cleanCode);
+        else nextSet.delete(cleanCode);
+        const nextList = Array.from(nextSet).slice(0, 20);
+
+        const nextPayload: Record<string, unknown> = {
+          shippingFeeEgp:
+            typeof existing.shippingFeeEgp === 'number'
+              ? existing.shippingFeeEgp
+              : DEFAULT_LIVE_STORE_SETTINGS.shippingFeeEgp,
+          freeShippingThresholdEgp:
+            typeof existing.freeShippingThresholdEgp === 'number'
+              ? existing.freeShippingThresholdEgp
+              : DEFAULT_LIVE_STORE_SETTINGS.freeShippingThresholdEgp,
+          vodafoneCashNumber:
+            typeof existing.vodafoneCashNumber === 'string' && existing.vodafoneCashNumber.trim().length >= 8
+              ? existing.vodafoneCashNumber.trim()
+              : DEFAULT_LIVE_STORE_SETTINGS.vodafoneCashNumber,
+          instapayNumber:
+            typeof existing.instapayNumber === 'string' && existing.instapayNumber.trim().length >= 4
+              ? existing.instapayNumber.trim()
+              : DEFAULT_LIVE_STORE_SETTINGS.instapayNumber,
+          categoryLabels:
+            existing.categoryLabels && typeof existing.categoryLabels === 'object'
+              ? existing.categoryLabels
+              : {},
+          customCategories:
+            existing.customCategories && typeof existing.customCategories === 'object'
+              ? existing.customCategories
+              : {},
+          disabledDefaultPromos: nextList,
+          updatedAt: serverTimestamp()
+        };
+        if (typeof existing.storeNoticeBanner === 'string' && existing.storeNoticeBanner.trim()) {
+          nextPayload.storeNoticeBanner = existing.storeNoticeBanner.trim().slice(0, 180);
+        }
+        if (typeof existing.androidAppUrl === 'string' && existing.androidAppUrl.trim()) {
+          nextPayload.androidAppUrl = existing.androidAppUrl.trim().slice(0, 500);
+        }
+        tx.set(settingsRef, nextPayload);
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'store_settings/main');
+    }
+  },
+
   async savePromoCodeV2Admin(promo: PromoCodeV2): Promise<void> {
-    const cleanCode = promo.code.trim().toUpperCase().slice(0, 24);
-    const path = `promo_codes/${cleanCode}`;
+    const cleanCode = cleanPromoCodeKey(promo.code);
+    if (cleanCode.length < 2) {
+      throw new Error('كود الخصم يجب أن يحتوي على حرفين أو أرقام إنجليزية على الأقل.');
+    }
+    const targetId = promo.id && isValidDocId(promo.id) ? promo.id : cleanCode;
+    const path = `promo_codes/${targetId}`;
     const payload: Record<string, unknown> = {
       code: cleanCode,
       discountPercent: Math.min(50, Math.max(1, Math.round(promo.discountPercent))),
@@ -1352,17 +1734,46 @@ export const storeRepository = {
     const optAssigned = nonEmptyOrUndefined(promo.assignedToUserId, 128);
     if (optAssigned) payload.assignedToUserId = optAssigned;
     try {
-      await setDoc(doc(db, 'promo_codes', cleanCode), payload);
+      await setDoc(doc(db, 'promo_codes', targetId), payload);
+      if (promo.isActive !== false && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
+        await storeRepository.setDefaultPromoDisabled(cleanCode, false);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
   },
 
-  async deletePromoCodeV2Admin(code: string): Promise<void> {
-    const cleanCode = code.trim().toUpperCase();
-    const path = `promo_codes/${cleanCode}`;
+  async deletePromoCodeV2Admin(docIdOrCode: string, code?: string): Promise<void> {
+    const rawId = docIdOrCode.trim();
+    const cleanCode = cleanPromoCodeKey(code ?? docIdOrCode);
+    const path = `promo_codes/${rawId || cleanCode}`;
     try {
-      await deleteDoc(doc(db, 'promo_codes', cleanCode));
+      const batch = writeBatch(db);
+      if (isValidDocId(rawId)) {
+        batch.delete(doc(db, 'promo_codes', rawId));
+      }
+      if (cleanCode && isValidDocId(cleanCode) && cleanCode !== rawId) {
+        batch.delete(doc(db, 'promo_codes', cleanCode));
+      }
+      if (cleanCode) {
+        if (isValidDocId(cleanCode)) {
+          batch.delete(doc(db, 'store_promos', cleanCode));
+        }
+        const [matchingPromosV1, matchingPromosV2] = await Promise.all([
+          getDocs(query(collection(db, 'store_promos'), where('code', '==', cleanCode))),
+          getDocs(query(collection(db, 'promo_codes'), where('code', '==', cleanCode)))
+        ]);
+        matchingPromosV1.docs.forEach((d) => {
+          if (isValidDocId(d.id)) batch.delete(d.ref);
+        });
+        matchingPromosV2.docs.forEach((d) => {
+          if (isValidDocId(d.id)) batch.delete(d.ref);
+        });
+      }
+      await batch.commit();
+      if (cleanCode && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
+        await storeRepository.setDefaultPromoDisabled(cleanCode, true);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -1412,6 +1823,11 @@ export const storeRepository = {
     if (optNotice) payload.storeNoticeBanner = optNotice;
     const optAndroidUrl = nonEmptyOrUndefined(settings.androidAppUrl, 500);
     if (optAndroidUrl) payload.androidAppUrl = optAndroidUrl;
+    if (Array.isArray(settings.disabledDefaultPromos) && settings.disabledDefaultPromos.length > 0) {
+      payload.disabledDefaultPromos = Array.from(
+        new Set(settings.disabledDefaultPromos.map((c) => cleanPromoCodeKey(c)).filter((c) => c.length >= 2))
+      ).slice(0, 20);
+    }
     try {
       const batch = writeBatch(db);
       batch.set(doc(db, 'store_settings', 'main'), payload);
@@ -1487,7 +1903,12 @@ export const storeRepository = {
   },
 
   async savePromoCode(promoId: string, promo: StorePromoCode): Promise<void> {
-    const path = `store_promos/${promoId}`;
+    const cleanCode = cleanPromoCodeKey(promo.code);
+    if (cleanCode.length < 2) {
+      throw new Error('كود الخصم يجب أن يتكون من حروف أو أرقام إنجليزية صالحة.');
+    }
+    const targetId = isValidDocId(promoId) ? promoId : cleanCode;
+    const path = `store_promos/${targetId}`;
     const desc =
       promo.descriptionAr.trim().length >= 2
         ? promo.descriptionAr.trim().slice(0, 160)
@@ -1495,8 +1916,8 @@ export const storeRepository = {
           ? `خصم ${Math.round(promo.discountValue)} ج.م`
           : `خصم ${Math.round(promo.discountValue)}%`;
     try {
-      await setDoc(doc(db, 'store_promos', promoId), {
-        code: promo.code.trim().toUpperCase().slice(0, 24),
+      await setDoc(doc(db, 'store_promos', targetId), {
+        code: cleanCode,
         discountType: promo.discountType,
         discountValue: promo.discountValue,
         minOrderEgp: Math.max(0, promo.minOrderEgp),
@@ -1505,15 +1926,45 @@ export const storeRepository = {
         active: promo.active !== false,
         updatedAt: serverTimestamp()
       });
+      if (promo.active !== false && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
+        await storeRepository.setDefaultPromoDisabled(cleanCode, false);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
   },
 
-  async deletePromoCode(promoId: string): Promise<void> {
-    const path = `store_promos/${promoId}`;
+  async deletePromoCode(promoId: string, code?: string): Promise<void> {
+    const rawId = promoId.trim();
+    const cleanCode = cleanPromoCodeKey(code ?? promoId);
+    const path = `store_promos/${rawId || cleanCode}`;
     try {
-      await deleteDoc(doc(db, 'store_promos', promoId));
+      const batch = writeBatch(db);
+      if (isValidDocId(rawId)) {
+        batch.delete(doc(db, 'store_promos', rawId));
+      }
+      if (cleanCode && isValidDocId(cleanCode) && cleanCode !== rawId) {
+        batch.delete(doc(db, 'store_promos', cleanCode));
+      }
+      if (cleanCode) {
+        if (isValidDocId(cleanCode)) {
+          batch.delete(doc(db, 'promo_codes', cleanCode));
+        }
+        const [matchingPromosV1, matchingPromosV2] = await Promise.all([
+          getDocs(query(collection(db, 'store_promos'), where('code', '==', cleanCode))),
+          getDocs(query(collection(db, 'promo_codes'), where('code', '==', cleanCode)))
+        ]);
+        matchingPromosV1.docs.forEach((d) => {
+          if (isValidDocId(d.id)) batch.delete(d.ref);
+        });
+        matchingPromosV2.docs.forEach((d) => {
+          if (isValidDocId(d.id)) batch.delete(d.ref);
+        });
+      }
+      await batch.commit();
+      if (cleanCode && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
+        await storeRepository.setDefaultPromoDisabled(cleanCode, true);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -1525,26 +1976,67 @@ export const storeRepository = {
     isEdit: boolean
   ): Promise<void> {
     const path = `store_announcements/${docId}`;
-    const payload: Record<string, unknown> = {
-      titleAr: ann.titleAr.trim().slice(0, 120),
-      bodyAr: ann.bodyAr.trim().slice(0, 1000),
-      kind: ann.kind,
-      pinned: Boolean(ann.pinned),
-      active: ann.active !== false,
-      createdAt: isEdit && ann.createdAt ? ann.createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp()
-    };
-    const optPromo = nonEmptyOrUndefined(ann.promoCode, 24);
-    if (optPromo) payload.promoCode = optPromo;
-    const optGame = nonEmptyOrUndefined(ann.targetGameId, 64);
-    if (optGame) payload.targetGameId = optGame;
-    const optCat = nonEmptyOrUndefined(ann.targetCategoryKey, 64);
-    if (optCat) payload.targetCategoryKey = optCat;
-    const optImg = nonEmptyOrUndefined(ann.imageData, 350000);
-    if (optImg) payload.imageData = optImg;
+    const cleanTitle = ann.titleAr.trim().slice(0, 120);
+    const cleanBody = ann.bodyAr.trim().slice(0, 1000);
+    const safeKind = ann.kind === 'product' || ann.kind === 'alert' ? ann.kind : 'offer';
 
     try {
-      await setDoc(doc(db, 'store_announcements', docId), payload);
+      let existingStoreCreatedAt = isEdit && ann.createdAt ? ann.createdAt : null;
+      let existingNotifCreatedAt: unknown = null;
+
+      if (isEdit && !existingStoreCreatedAt) {
+        const snap = await getDoc(doc(db, 'store_announcements', docId));
+        if (snap.exists() && snap.data()?.createdAt) {
+          existingStoreCreatedAt = snap.data().createdAt as Timestamp;
+        }
+      }
+      const notifSnap = await getDoc(doc(db, 'notifications', docId));
+      if (notifSnap.exists() && notifSnap.data()?.createdAt) {
+        existingNotifCreatedAt = notifSnap.data().createdAt;
+      }
+
+      const payload: Record<string, unknown> = {
+        titleAr: cleanTitle,
+        bodyAr: cleanBody,
+        kind: safeKind,
+        pinned: Boolean(ann.pinned),
+        active: ann.active !== false,
+        createdAt: existingStoreCreatedAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      const optPromo = nonEmptyOrUndefined(ann.promoCode ? cleanPromoCodeKey(ann.promoCode) : undefined, 24);
+      if (optPromo && optPromo.length >= 2) payload.promoCode = optPromo;
+      const optGame = nonEmptyOrUndefined(ann.targetGameId, 64);
+      if (optGame) payload.targetGameId = optGame;
+      const optCat = nonEmptyOrUndefined(ann.targetCategoryKey, 64);
+      if (optCat) payload.targetCategoryKey = optCat;
+      const optImg = nonEmptyOrUndefined(ann.imageData, 350000);
+      if (optImg) payload.imageData = optImg;
+
+      const notifPayload: Record<string, unknown> = {
+        title: cleanTitle,
+        titleAr: cleanTitle,
+        body: cleanBody,
+        message: cleanBody,
+        bodyAr: cleanBody,
+        type: safeKind,
+        kind: safeKind,
+        pinned: Boolean(ann.pinned),
+        isActive: ann.active !== false,
+        active: ann.active !== false,
+        timestamp: serverTimestamp(),
+        createdAt: existingNotifCreatedAt ?? existingStoreCreatedAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      if (optPromo && optPromo.length >= 2) notifPayload.promoCode = optPromo;
+      if (optGame) notifPayload.targetGameId = optGame;
+      if (optCat) notifPayload.targetCategoryKey = optCat;
+      if (optImg) notifPayload.imageData = optImg;
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'store_announcements', docId), payload);
+      batch.set(doc(db, 'notifications', docId), notifPayload);
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -1553,7 +2045,10 @@ export const storeRepository = {
   async deleteAnnouncement(docId: string): Promise<void> {
     const path = `store_announcements/${docId}`;
     try {
-      await deleteDoc(doc(db, 'store_announcements', docId));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'store_announcements', docId));
+      batch.delete(doc(db, 'notifications', docId));
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }

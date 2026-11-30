@@ -310,6 +310,7 @@ export interface LiveStoreSettings {
   androidAppUrl?: string | null;
   categoryLabels: Record<string, string>;
   customCategories: Record<string, string>;
+  disabledDefaultPromos?: string[];
   updatedAt?: Timestamp | null;
 }
 
@@ -321,7 +322,8 @@ export const DEFAULT_LIVE_STORE_SETTINGS: LiveStoreSettings = {
   storeNoticeBanner: null,
   androidAppUrl: StoreConfig.ANDROID_APK_URL,
   categoryLabels: {},
-  customCategories: {}
+  customCategories: {},
+  disabledDefaultPromos: []
 };
 
 export function normalizeAndroidAppUrl(raw?: string | null): string | null {
@@ -599,6 +601,7 @@ export interface RedemptionRequest {
 }
 
 export interface PromoCodeV2 {
+  id?: string;
   code: string;
   discountPercent: number;
   maxUses: number;
@@ -606,6 +609,20 @@ export interface PromoCodeV2 {
   isActive: boolean;
   assignedToUserId?: string | null;
   updatedAt?: Timestamp | null;
+}
+
+export interface UserDirectNotification {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  body?: string | null;
+  type: 'direct_message' | 'order_update' | 'reward_update' | 'alert';
+  promoCode?: string | null;
+  senderName?: string | null;
+  isRead: boolean;
+  timestamp?: Timestamp | null;
+  createdAt?: Timestamp | null;
 }
 
 export function promoCodeV2ToRule(promo: PromoCodeV2): PromoRule {

@@ -55,7 +55,9 @@ const AppShell: React.FC = () => {
     announcementsSheetOpen,
     setAnnouncementsSheetOpen,
     activeAnnouncements,
+    userNotifications,
     markAllAnnouncementsSeen,
+    markUserNotificationRead,
     applyPromoCode,
     setSelectedGameId,
     storeSettings,
@@ -209,9 +211,11 @@ const AppShell: React.FC = () => {
           <StoreAnnouncementsModal
             open={announcementsSheetOpen}
             announcements={activeAnnouncements}
+            userNotifications={userNotifications}
             storeSettings={storeSettings}
             onClose={() => setAnnouncementsSheetOpen(false)}
             onMarkAllSeen={markAllAnnouncementsSeen}
+            onMarkUserNotificationRead={markUserNotificationRead}
             onApplyPromo={(code) => {
               applyPromoCode(code);
               setActiveTab('cart');
@@ -254,14 +258,18 @@ const AppShell: React.FC = () => {
                       showMessage('لا يمكن تعديل طلب مكتمل أو ملغي');
                       return;
                     }
-                    await storeRepository.updateOrderStatusAdmin(
-                      t.userId,
-                      t.orderId,
-                      OrderStatus.PROCESSING,
-                      true,
-                      Boolean(matched?.isTopLevelOrder)
-                    );
-                    showMessage(`تم تأكيد دفع الطلب ${t.orderNumber}`);
+                    try {
+                      await storeRepository.updateOrderStatusAdmin(
+                        t.userId,
+                        t.orderId,
+                        OrderStatus.PROCESSING,
+                        true,
+                        Boolean(matched?.isTopLevelOrder)
+                      );
+                      showMessage(`تم تأكيد دفع الطلب ${t.orderNumber}`);
+                    } catch {
+                      showMessage('تعذر تأكيد دفع الطلب، تحقق من الاتصال وصلاحيات الإدارة');
+                    }
                   }
                 : undefined
             }

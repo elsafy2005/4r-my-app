@@ -330,7 +330,7 @@ service cloud.firestore {
       allow list: if isOwner(userId) || isAdmin();
       allow get: if (isOwner(userId) || isAdmin()) && isValidId(ticketId);
       allow delete: if false;
-      allow create: if isOwner(userId) &&
+      allow create: if (isOwner(userId) || isAdmin()) &&
                        isValidId(ticketId) &&
                        incoming().keys().hasAll([
                          'userId', 'orderId', 'orderNumber', 'orderTotal',
@@ -343,10 +343,16 @@ service cloud.firestore {
                          'customerEmail', 'customerName', 'unreadForAdmin',
                          'unreadForCustomer', 'createdAt', 'updatedAt'
                        ]) &&
-                       isValidTicket(incoming(), userId) &&
-                       incoming().status == 'open' &&
-                       incoming().unreadForAdmin == true &&
-                       incoming().unreadForCustomer == false;
+                       isValidTicket(incoming(), userId) && (
+                         (isOwner(userId) &&
+                          incoming().status == 'open' &&
+                          incoming().unreadForAdmin == true &&
+                          incoming().unreadForCustomer == false) ||
+                         (isAdmin() &&
+                          incoming().status == 'answered' &&
+                          incoming().unreadForAdmin == false &&
+                          incoming().unreadForCustomer == true)
+                       );
       allow update: if isValidId(ticketId) &&
                        incoming().userId == existing().userId &&
                        incoming().orderId == existing().orderId &&
@@ -363,7 +369,7 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'status', 'lastMessage', 'unreadForAdmin', 'unreadForCustomer', 'updatedAt'
                        ]) && (
-                         (isOwner(userId) && incoming().status in ['open', 'closed']) ||
+                         (isOwner(userId) && (incoming().status in ['open', 'closed'] || incoming().status == existing().status)) ||
                          isAdmin()
                        );
 
@@ -487,6 +493,13 @@ service cloud.firestore {
              (!('androidAppUrl' in data) || data.androidAppUrl.matches('^(https?://|/).*')) &&
              (!('categoryLabels' in data) || data.categoryLabels is map) &&
              (!('customCategories' in data) || data.customCategories is map) &&
+             (!('disabledDefaultPromos' in data) ||
+               (data.disabledDefaultPromos is list &&
+                data.disabledDefaultPromos.size() <= 20 &&
+                (data.disabledDefaultPromos.size() == 0 ||
+                 (data.disabledDefaultPromos[0] is string &&
+                  data.disabledDefaultPromos[0].size() >= 2 &&
+                  data.disabledDefaultPromos[0].size() <= 24)))) &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
     }
@@ -576,7 +589,8 @@ service cloud.firestore {
                                  'shippingFeeEgp', 'freeShippingThresholdEgp',
                                  'vodafoneCashNumber', 'instapayNumber',
                                  'storeNoticeBanner', 'androidAppUrl',
-                                 'categoryLabels', 'customCategories', 'updatedAt'
+                                 'categoryLabels', 'customCategories',
+                                 'disabledDefaultPromos', 'updatedAt'
                                ]) &&
                                isValidStoreSettings(incoming());
       allow delete: if false;
@@ -923,6 +937,115 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        !(existing().status in ['completed', 'cancelled']) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'timestamp']);
+    }
+
+    // --- Cross-Platform Broadcast & User Notifications ---
+    function isValidStoreNotification(data) {
+      return data.title is string &&
+             data.title.size() >= 2 &&
+             data.title.size() <= 120 &&
+             isOptionalString(data, 'titleAr', 120) &&
+             data.message is string &&
+             data.message.size() >= 2 &&
+             data.message.size() <= 1000 &&
+             isOptionalString(data, 'body', 1000) &&
+             isOptionalString(data, 'bodyAr', 1000) &&
+             data.type in ['offer', 'product', 'alert', 'announcement'] &&
+             (!('kind' in data) || data.kind in ['offer', 'product', 'alert']) &&
+             isOptionalString(data, 'promoCode', 24) &&
+             isOptionalString(data, 'targetGameId', 64) &&
+             isOptionalString(data, 'targetCategoryKey', 64) &&
+             isOptionalString(data, 'imageData', 350000) &&
+             (!('pinned' in data) || data.pinned is bool) &&
+             data.isActive is bool &&
+             (!('active' in data) || data.active is bool) &&
+             data.timestamp is timestamp &&
+             data.timestamp <= request.time &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /notifications/{notificationId} {
+      allow list: if true;
+      allow get: if isValidId(notificationId);
+      allow delete: if isAdmin() && isValidId(notificationId);
+      allow create: if isAdmin() &&
+                       isValidId(notificationId) &&
+                       incoming().keys().hasAll([
+                         'title', 'message', 'type', 'isActive',
+                         'timestamp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'titleAr', 'body', 'message', 'bodyAr',
+                         'type', 'kind', 'promoCode', 'targetGameId',
+                         'targetCategoryKey', 'imageData', 'pinned',
+                         'isActive', 'active', 'timestamp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidStoreNotification(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(notificationId) &&
+                       incoming().keys().hasAll([
+                         'title', 'message', 'type', 'isActive',
+                         'timestamp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'titleAr', 'body', 'message', 'bodyAr',
+                         'type', 'kind', 'promoCode', 'targetGameId',
+                         'targetCategoryKey', 'imageData', 'pinned',
+                         'isActive', 'active', 'timestamp', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidStoreNotification(incoming());
+    }
+
+    function isValidUserNotification(data, expectedUserId) {
+      return data.userId is string &&
+             data.userId == expectedUserId &&
+             data.userId.size() <= 128 &&
+             data.title is string &&
+             data.title.size() >= 2 &&
+             data.title.size() <= 120 &&
+             data.message is string &&
+             data.message.size() >= 1 &&
+             data.message.size() <= 1000 &&
+             isOptionalAnyString(data, 'body', 1000) &&
+             data.type in ['direct_message', 'order_update', 'reward_update', 'alert'] &&
+             isOptionalString(data, 'promoCode', 24) &&
+             isOptionalString(data, 'senderName', 80) &&
+             data.isRead is bool &&
+             (!('read' in data) || data.read is bool) &&
+             data.timestamp is timestamp &&
+             data.timestamp <= request.time &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/notifications/{notificationId} {
+      allow list: if isOwner(userId) || isAdmin();
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(notificationId);
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(notificationId);
+      allow create: if isAdmin() &&
+                       isValidId(notificationId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'message', 'type',
+                         'isRead', 'timestamp', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'message', 'body', 'type',
+                         'promoCode', 'senderName', 'isRead', 'read',
+                         'timestamp', 'createdAt'
+                       ]) &&
+                       isValidUserNotification(incoming(), userId);
+      allow update: if isValidId(notificationId) &&
+                       isValidUserNotification(incoming(), existing().userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() ||
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'read']))
+                       );
     }
   }
 }

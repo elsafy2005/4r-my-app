@@ -262,7 +262,13 @@ export const TicketChatModal: React.FC<{
 }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setDraft('');
+  }, [ticket?.id]);
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -355,25 +361,39 @@ export const TicketChatModal: React.FC<{
               {canConfirmLinkedOrder && onConfirmOrderPaymentAdmin && (
                 <button
                   type="button"
-                  onClick={() => void onConfirmOrderPaymentAdmin(ticket)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-bold hover:bg-emerald-500/25 cursor-pointer"
+                  disabled={confirmBusy}
+                  onClick={async () => {
+                    setConfirmBusy(true);
+                    try {
+                      await onConfirmOrderPaymentAdmin(ticket);
+                    } finally {
+                      setConfirmBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-bold hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  تأكيد دفع الطلب
+                  {confirmBusy ? 'جاري التأكيد...' : 'تأكيد دفع الطلب'}
                 </button>
               )}
               <button
                 type="button"
-                onClick={() =>
-                  void onToggleStatus(
-                    ticket,
-                    isClosed ? TicketStatus.OPEN : TicketStatus.CLOSED
-                  )
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[var(--bg-elevated)] text-xs font-bold hover:opacity-80 cursor-pointer"
+                disabled={statusBusy}
+                onClick={async () => {
+                  setStatusBusy(true);
+                  try {
+                    await onToggleStatus(
+                      ticket,
+                      isClosed ? TicketStatus.OPEN : TicketStatus.CLOSED
+                    );
+                  } finally {
+                    setStatusBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[var(--bg-elevated)] text-xs font-bold hover:opacity-80 disabled:opacity-50 cursor-pointer"
               >
                 {isClosed ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                {isClosed ? 'إعادة فتح التذكرة' : 'إغلاق التذكرة'}
+                {statusBusy ? 'جاري التحديث...' : isClosed ? 'إعادة فتح التذكرة' : 'إغلاق التذكرة'}
               </button>
             </div>
           </div>

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ImagePlus, Lock, Trash2, X } from 'lucide-react';
+import { ImagePlus, Lock, Send, Trash2, X } from 'lucide-react';
 import { StoreConfig } from '../../config/storeConfig';
 import {
   AnnouncementKind,
   ANNOUNCEMENT_KIND_LABELS,
   GameTopUpTitle,
+  isCredentialTopUpGame,
   LiveStoreSettings,
   PromoCodeV2,
   RemoteCatalogItem,
@@ -13,10 +14,35 @@ import {
   StoreAnnouncement,
   StoreCategory,
   StorePromoCode,
+  UserProfile,
   allAccessoryCategoryEntries,
   allStoreFilterEntries
 } from '../../types/store';
 import { encodePickedImageFileToDataUri } from '../../utils/imageUtils';
+
+export function formatDevErrorAr(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (/permission[-_ ]denied|missing or insufficient permissions/i.test(msg)) {
+    return 'تم رفض العملية من قواعد الأمان — تأكد من تسجيل الدخول بحساب الإدارة وصحة البيانات.';
+  }
+  if (/network|unavailable|offline/i.test(msg)) {
+    return 'تعذر الاتصال بالسيرفر، تحقق من الإنترنت وحاول مرة أخرى.';
+  }
+  if (msg.trim() && msg.length < 140 && !msg.startsWith('{')) {
+    return msg;
+  }
+  return 'حدث خطأ أثناء تنفيذ العملية، تأكد من البيانات وحاول مرة أخرى.';
+}
+
+function isValidImageInput(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return /^(https?:\/\/|\/|data:image\/)/i.test(trimmed);
+}
+
+function cleanPromoInput(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+}
 
 export interface CatalogEditDraft {
   id: string | null;
@@ -81,6 +107,7 @@ export const CatalogItemEditorModal: React.FC<{
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setProcessingImg(true);
     const encoded = await encodePickedImageFileToDataUri(file);
@@ -98,36 +125,46 @@ export const CatalogItemEditorModal: React.FC<{
     const parsedPrice = Number(StoreConfig.normalizeDigits(priceText));
     const parsedOrig = Number(StoreConfig.normalizeDigits(originalPriceText));
     if (cleanTitle.length < 2) {
-      setErrorMsg('أدخل اسماً صحيحاً');
+      setErrorMsg('أدخل اسماً صحيحاً (حرفان على الأقل)');
       return;
     }
-    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
-      setErrorMsg('أدخل سعراً صحيحاً أكبر من 0');
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0 || parsedPrice > 500000) {
+      setErrorMsg('أدخل سعراً صحيحاً بين 1 و 500000 ج.م');
+      return;
+    }
+    if (!isValidImageInput(imageData)) {
+      setErrorMsg('رابط الصورة غير صالح (يجب أن يبدأ بـ https:// أو يكون صورة مرفوعة)');
       return;
     }
     const targetId = draft.id ?? `custom_${Date.now()}`;
+    setErrorMsg(null);
     setSaving(true);
-    await onSave(targetId, {
-      id: targetId,
-      itemKind: draft.itemKind,
-      titleAr: cleanTitle,
-      subtitleAr: subtitleAr.trim() || null,
-      descriptionAr: descriptionAr.trim() || null,
-      categoryKey: isAccessory ? categoryKey : null,
-      gameId: !isAccessory ? gameId : null,
-      amountText: !isAccessory ? amountText.trim() || cleanTitle : null,
-      priceEgp: Math.round(parsedPrice),
-      originalPriceEgp:
-        Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
-      badgeAr: badgeAr.trim() || null,
-      imageData: imageData.trim() || null,
-      featuredDeal,
-      warrantyMonths: isAccessory && (hasWarranty || categoryKey === StoreCategory.WARRANTY) ? 12 : 0,
-      requiresServerZone: false,
-      active
-    });
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(targetId, {
+        id: targetId,
+        itemKind: draft.itemKind,
+        titleAr: cleanTitle,
+        subtitleAr: subtitleAr.trim() || null,
+        descriptionAr: descriptionAr.trim() || null,
+        categoryKey: isAccessory ? categoryKey : null,
+        gameId: !isAccessory ? gameId : null,
+        amountText: !isAccessory ? amountText.trim() || cleanTitle : null,
+        priceEgp: Math.round(parsedPrice),
+        originalPriceEgp:
+          Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
+        badgeAr: badgeAr.trim() || null,
+        imageData: imageData.trim() || null,
+        featuredDeal,
+        warrantyMonths: isAccessory && (hasWarranty || categoryKey === StoreCategory.WARRANTY) ? 12 : 0,
+        requiresServerZone: false,
+        active
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -359,15 +396,21 @@ export const GameTitleEditorModal: React.FC<{
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!draft) return null;
+  const isCredGame = isCredentialTopUpGame(draft.id);
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setProcessingImg(true);
     const encoded = await encodePickedImageFileToDataUri(file);
     setProcessingImg(false);
-    if (encoded) setImageData(encoded);
-    else setErrorMsg('تعذر ضغط الصورة');
+    if (encoded) {
+      setImageData(encoded);
+      setErrorMsg(null);
+    } else {
+      setErrorMsg('تعذر ضغط الصورة أو حجمها كبير جداً');
+    }
   };
 
   const handleSave = async () => {
@@ -375,26 +418,36 @@ export const GameTitleEditorModal: React.FC<{
       setErrorMsg('أدخل اسم اللعبة بالعربي');
       return;
     }
+    if (!isValidImageInput(imageData)) {
+      setErrorMsg('رابط الصورة غير صالح');
+      return;
+    }
     const targetId = draft.id ?? `game_${Date.now()}`;
+    setErrorMsg(null);
     setSaving(true);
-    await onSave(targetId, {
-      id: targetId,
-      itemKind: 'game_title',
-      titleAr: nameAr.trim(),
-      nameEn: nameEn.trim() || nameAr.trim(),
-      currencyNameAr: currencyNameAr.trim() || 'شحن مباشر',
-      deliveryTimeAr: deliveryTimeAr.trim() || 'شحن فوري عبر ID',
-      idPlaceholderAr: idPlaceholderAr.trim() || 'أدخل معرّف اللاعب (Player ID)',
-      zonePlaceholderAr: zonePlaceholderAr.trim() || 'معرف السيرفر (Zone ID)',
-      requiresServerZone,
-      imageData: imageData.trim() || null,
-      priceEgp: 0,
-      featuredDeal: false,
-      warrantyMonths: 0,
-      active
-    });
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(targetId, {
+        id: targetId,
+        itemKind: 'game_title',
+        titleAr: nameAr.trim(),
+        nameEn: nameEn.trim() || nameAr.trim(),
+        currencyNameAr: currencyNameAr.trim() || 'شحن مباشر',
+        deliveryTimeAr: deliveryTimeAr.trim() || 'شحن فوري عبر ID',
+        idPlaceholderAr: idPlaceholderAr.trim() || 'أدخل معرّف اللاعب (Player ID)',
+        zonePlaceholderAr: zonePlaceholderAr.trim() || 'معرف السيرفر (Zone ID)',
+        requiresServerZone: isCredGame ? true : requiresServerZone,
+        imageData: imageData.trim() || null,
+        priceEgp: 0,
+        featuredDeal: false,
+        warrantyMonths: 0,
+        active
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -488,18 +541,23 @@ export const GameTitleEditorModal: React.FC<{
         <label className="flex items-center gap-2 text-xs cursor-pointer">
           <input
             type="checkbox"
-            checked={requiresServerZone}
+            checked={isCredGame ? true : requiresServerZone}
+            disabled={isCredGame}
             onChange={(e) => setRequiresServerZone(e.target.checked)}
             className="w-4 h-4 accent-cyan-400"
           />
-          <span>اللعبة تتطلب رقم السيرفر (Zone ID)</span>
+          <span>
+            {isCredGame
+              ? 'مطلوب اليوزر وكلمة المرور دائماً لحساب Roblox'
+              : 'اللعبة تتطلب رقم السيرفر (Zone ID)'}
+          </span>
         </label>
-        {requiresServerZone && (
+        {(isCredGame || requiresServerZone) && (
           <input
             type="text"
             value={zonePlaceholderAr}
             onChange={(e) => setZonePlaceholderAr(e.target.value)}
-            placeholder="وصف خانة السيرفر"
+            placeholder={isCredGame ? 'وصف خانة كلمة المرور' : 'وصف خانة السيرفر'}
             className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
           />
         )}
@@ -544,6 +602,7 @@ export const FlashOfferEditorModal: React.FC<{
   const [badge, setBadge] = useState(existing?.badgeAr ?? 'عرض خاص');
   const [imageData, setImageData] = useState(existing?.imageData ?? '');
   const [active, setActive] = useState(existing?.active ?? true);
+  const [processingImg, setProcessingImg] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -551,10 +610,17 @@ export const FlashOfferEditorModal: React.FC<{
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setProcessingImg(true);
     const encoded = await encodePickedImageFileToDataUri(file);
-    if (encoded) setImageData(encoded);
-    else setErrorMsg('تعذر ضغط الصورة');
+    setProcessingImg(false);
+    if (encoded) {
+      setImageData(encoded);
+      setErrorMsg(null);
+    } else {
+      setErrorMsg('تعذر ضغط الصورة أو حجمها كبير جداً');
+    }
   };
 
   const handleSave = async () => {
@@ -563,31 +629,41 @@ export const FlashOfferEditorModal: React.FC<{
       setErrorMsg('أدخل عنوان العرض');
       return;
     }
-    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0 || parsedPrice > 500000) {
       setErrorMsg('أدخل سعر العرض بشكل صحيح');
+      return;
+    }
+    if (!isValidImageInput(imageData)) {
+      setErrorMsg('رابط الصورة غير صالح');
       return;
     }
     const parsedOrig = Number(StoreConfig.normalizeDigits(origText));
     const itemId = existing?.id ?? `offer_${Date.now()}`;
+    setErrorMsg(null);
     setSaving(true);
-    await onSave(itemId, {
-      id: itemId,
-      itemKind: 'flash_offer',
-      titleAr: title.trim(),
-      subtitleAr: subtitle.trim() || null,
-      descriptionAr: description.trim() || null,
-      priceEgp: Math.round(parsedPrice),
-      originalPriceEgp:
-        Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
-      badgeAr: badge.trim() || null,
-      imageData: imageData.trim() || null,
-      featuredDeal: true,
-      warrantyMonths: 0,
-      requiresServerZone: false,
-      active
-    });
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(itemId, {
+        id: itemId,
+        itemKind: 'flash_offer',
+        titleAr: title.trim(),
+        subtitleAr: subtitle.trim() || null,
+        descriptionAr: description.trim() || null,
+        priceEgp: Math.round(parsedPrice),
+        originalPriceEgp:
+          Number.isFinite(parsedOrig) && parsedOrig > parsedPrice ? Math.round(parsedOrig) : null,
+        badgeAr: badge.trim() || null,
+        imageData: imageData.trim() || null,
+        featuredDeal: true,
+        warrantyMonths: 0,
+        requiresServerZone: false,
+        active
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -609,7 +685,7 @@ export const FlashOfferEditorModal: React.FC<{
         <div className="flex items-center gap-2">
           <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2 text-xs font-bold cursor-pointer">
             <ImagePlus className="w-4 h-4" />
-            صورة العرض
+            {processingImg ? 'جاري التحميل...' : 'صورة العرض'}
             <input type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
           </label>
           {imageData && (
@@ -684,9 +760,9 @@ export const FlashOfferEditorModal: React.FC<{
         {errorMsg && <p className="text-xs font-bold text-rose-400">{errorMsg}</p>}
         <button
           type="button"
-          disabled={saving}
+          disabled={saving || processingImg}
           onClick={() => void handleSave()}
-          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm cursor-pointer"
+          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm disabled:opacity-50 cursor-pointer"
         >
           {saving ? 'جاري الحفظ...' : 'حفظ العرض'}
         </button>
@@ -722,30 +798,38 @@ export const PromoCodeEditorModal: React.FC<{
   if (!open) return null;
 
   const handleSave = async () => {
-    const cleanCode = code.trim().toUpperCase().replace(/\s+/g, '');
+    const cleanCode = cleanPromoInput(code);
     const parsedVal = Number(StoreConfig.normalizeDigits(discountVal));
+    const parsedMin = Number(StoreConfig.normalizeDigits(minOrder));
+    const parsedMax = Number(StoreConfig.normalizeDigits(maxDiscount));
     if (cleanCode.length < 2 || cleanCode.length > 24) {
-      setErrorMsg('الكود يجب أن يكون بين ٢ و ٢٤ حرف');
+      setErrorMsg('الكود يجب أن يتكون من ٢ إلى ٢٤ حرف/رقم إنجليزي فقط (مثل VIP20)');
       return;
     }
     if (!Number.isFinite(parsedVal) || parsedVal <= 0 || (discountType === 'percent' && parsedVal > 95)) {
       setErrorMsg('أدخل قيمة خصم صحيحة (النسبة حتى 95%)');
       return;
     }
-    const promoId = existing?.id || cleanCode;
+    const promoId = existing?.id && /^[a-zA-Z0-9_-]{1,128}$/.test(existing.id) ? existing.id : cleanCode;
+    setErrorMsg(null);
     setSaving(true);
-    await onSave(promoId, {
-      id: promoId,
-      code: cleanCode,
-      discountType,
-      discountValue: parsedVal,
-      minOrderEgp: Math.max(0, Number(StoreConfig.normalizeDigits(minOrder)) || 0),
-      maxDiscountEgp: Math.max(0, Number(StoreConfig.normalizeDigits(maxDiscount)) || 300),
-      descriptionAr: description.trim(),
-      active
-    });
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(promoId, {
+        id: promoId,
+        code: cleanCode,
+        discountType,
+        discountValue: parsedVal,
+        minOrderEgp: Number.isFinite(parsedMin) && parsedMin >= 0 ? Math.round(parsedMin) : 0,
+        maxDiscountEgp: Number.isFinite(parsedMax) && parsedMax >= 0 ? Math.round(parsedMax) : 300,
+        descriptionAr: description.trim(),
+        active
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -765,10 +849,11 @@ export const PromoCodeEditorModal: React.FC<{
         </div>
         <input
           type="text"
+          dir="ltr"
           value={code}
-          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
-          placeholder="الكود (مثال: VIP20)"
-          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm font-bold uppercase"
+          onChange={(e) => setCode(cleanPromoInput(e.target.value))}
+          placeholder="الكود بحروف إنجليزية وأرقام (مثال: VIP20)"
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm font-bold uppercase text-left"
         />
         <div className="flex gap-2">
           <button
@@ -866,6 +951,7 @@ export const AnnouncementEditorModal: React.FC<{
   const [imageData, setImageData] = useState(existing?.imageData ?? '');
   const [pinned, setPinned] = useState(existing?.pinned ?? true);
   const [active, setActive] = useState(existing?.active ?? true);
+  const [processingImg, setProcessingImg] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -875,38 +961,56 @@ export const AnnouncementEditorModal: React.FC<{
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setProcessingImg(true);
     const encoded = await encodePickedImageFileToDataUri(file);
-    if (encoded) setImageData(encoded);
-    else setErrorMsg('تعذر ضغط الصورة');
+    setProcessingImg(false);
+    if (encoded) {
+      setImageData(encoded);
+      setErrorMsg(null);
+    } else {
+      setErrorMsg('تعذر ضغط الصورة أو حجمها كبير جداً');
+    }
   };
 
   const handleSave = async () => {
     if (title.trim().length < 2 || body.trim().length < 2) {
-      setErrorMsg('أدخل عنوان ومحتوى الرسالة');
+      setErrorMsg('أدخل عنوان ومحتوى الرسالة (حرفان على الأقل)');
       return;
     }
+    if (!isValidImageInput(imageData)) {
+      setErrorMsg('رابط الصورة غير صالح');
+      return;
+    }
+    const cleanPromo = cleanPromoInput(promoCode);
     const docId = existing?.id ?? `ann_${Date.now()}`;
+    setErrorMsg(null);
     setSaving(true);
-    await onSave(
-      docId,
-      {
-        id: docId,
-        titleAr: title.trim(),
-        bodyAr: body.trim(),
-        kind,
-        promoCode: promoCode.trim() || null,
-        targetGameId: targetGameId.trim() || null,
-        targetCategoryKey: targetCategoryKey.trim() || null,
-        imageData: imageData.trim() || null,
-        pinned,
-        active,
-        createdAt: existing?.createdAt
-      },
-      Boolean(existing)
-    );
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(
+        docId,
+        {
+          id: docId,
+          titleAr: title.trim(),
+          bodyAr: body.trim(),
+          kind,
+          promoCode: cleanPromo.length >= 2 ? cleanPromo : null,
+          targetGameId: targetGameId.trim() || null,
+          targetCategoryKey: targetCategoryKey.trim() || null,
+          imageData: imageData.trim() || null,
+          pinned,
+          active,
+          createdAt: existing?.createdAt
+        },
+        Boolean(existing)
+      );
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -958,10 +1062,11 @@ export const AnnouncementEditorModal: React.FC<{
         />
         <input
           type="text"
+          dir="ltr"
           value={promoCode}
-          onChange={(e) => setPromoCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
-          placeholder="ربط برومو كود (اختياري)"
-          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+          onChange={(e) => setPromoCode(cleanPromoInput(e.target.value))}
+          placeholder="ربط برومو كود (اختياري — حروف وأرقام إنجليزية)"
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm text-left"
         />
 
         <select
@@ -997,7 +1102,7 @@ export const AnnouncementEditorModal: React.FC<{
         <div className="flex items-center gap-2">
           <label className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] py-2 text-xs font-bold cursor-pointer">
             <ImagePlus className="w-4 h-4" />
-            {imageData ? 'تغيير الصورة المرفقة' : 'إرفاق صورة'}
+            {processingImg ? 'جاري التحميل...' : imageData ? 'تغيير الصورة المرفقة' : 'إرفاق صورة'}
             <input type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
           </label>
           {imageData && (
@@ -1041,11 +1146,11 @@ export const AnnouncementEditorModal: React.FC<{
         {errorMsg && <p className="text-xs font-bold text-rose-400">{errorMsg}</p>}
         <button
           type="button"
-          disabled={saving}
+          disabled={saving || processingImg}
           onClick={() => void handleSave()}
-          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm cursor-pointer"
+          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm disabled:opacity-50 cursor-pointer"
         >
-          {saving ? 'جاري الإرسال...' : existing ? 'حفظ التعديل' : 'إرسال للعملاء'}
+          {saving ? 'جاري الإرسال...' : existing ? 'حفظ التعديل' : 'إرسال للويب والتطبيق'}
         </button>
       </div>
     </div>
@@ -1177,18 +1282,24 @@ export const RewardEditorModal: React.FC<{
       return;
     }
     const rewardId = existing?.id ?? `reward_${Date.now()}`;
+    setErrorMsg(null);
     setSaving(true);
-    await onSave(rewardId, {
-      id: rewardId,
-      title: cleanTitle,
-      description: description.trim(),
-      requiredPoints: Math.round(pts),
-      type,
-      discountPercent: type === 'promo_code' ? Math.round(pct) : 0,
-      isActive
-    });
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(rewardId, {
+        id: rewardId,
+        title: cleanTitle,
+        description: description.trim(),
+        requiredPoints: Math.round(pts),
+        type,
+        discountPercent: type === 'promo_code' ? Math.round(pct) : 0,
+        isActive
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1316,28 +1427,35 @@ export const PromoCodeV2EditorModal: React.FC<{
   if (!open) return null;
 
   const handleSave = async () => {
-    const cleanCode = code.trim().toUpperCase().replace(/\s+/g, '');
+    const cleanCode = cleanPromoInput(code);
     const pct = Number(StoreConfig.normalizeDigits(discountPercent));
     const maxU = Number(StoreConfig.normalizeDigits(maxUses));
     if (cleanCode.length < 2 || cleanCode.length > 24) {
-      setErrorMsg('الكود يجب أن يكون بين ٢ و ٢٤ حرف');
+      setErrorMsg('الكود يجب أن يتكون من ٢ إلى ٢٤ حرف/رقم إنجليزي فقط (مثل 4R50)');
       return;
     }
     if (!Number.isFinite(pct) || pct < 1 || pct > 50) {
       setErrorMsg('نسبة الخصم يجب أن تكون بين 1% و 50%');
       return;
     }
+    setErrorMsg(null);
     setSaving(true);
-    await onSave({
-      code: cleanCode,
-      discountPercent: Math.round(pct),
-      maxUses: Number.isFinite(maxU) && maxU >= 0 ? Math.round(maxU) : 0,
-      usedCount: existing?.usedCount ?? 0,
-      isActive,
-      assignedToUserId: assignedToUserId.trim() || null
-    });
-    setSaving(false);
-    onClose();
+    try {
+      await onSave({
+        id: existing?.id,
+        code: cleanCode,
+        discountPercent: Math.round(pct),
+        maxUses: Number.isFinite(maxU) && maxU >= 0 ? Math.round(maxU) : 0,
+        usedCount: existing?.usedCount ?? 0,
+        isActive,
+        assignedToUserId: assignedToUserId.trim() || null
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1360,11 +1478,12 @@ export const PromoCodeV2EditorModal: React.FC<{
 
         <input
           type="text"
+          dir="ltr"
           value={code}
           disabled={Boolean(existing)}
-          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
-          placeholder="الكود (مثال: 4R50)"
-          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm font-bold uppercase disabled:opacity-60"
+          onChange={(e) => setCode(cleanPromoInput(e.target.value))}
+          placeholder="الكود بحروف إنجليزية وأرقام (مثال: 4R50)"
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm font-bold uppercase text-left disabled:opacity-60"
         />
 
         <div className="grid grid-cols-2 gap-2">
@@ -1414,9 +1533,135 @@ export const PromoCodeV2EditorModal: React.FC<{
           type="button"
           disabled={saving}
           onClick={() => void handleSave()}
-          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm cursor-pointer"
+          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm disabled:opacity-50 cursor-pointer"
         >
           {saving ? 'جاري الحفظ...' : 'حفظ الكود'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const SendCustomerMessageModal: React.FC<{
+  targetUser: UserProfile | null;
+  onClose: () => void;
+  onSend: (params: {
+    customerUid: string;
+    customerName: string;
+    customerEmail: string;
+    title: string;
+    message: string;
+    promoCode?: string;
+  }) => Promise<void>;
+}> = ({ targetUser, onClose, onSend }) => {
+  const [title, setTitle] = useState('رسالة من إدارة 4R ONLINE');
+  const [message, setMessage] = useState('');
+  const [promoCode, setPromoCode] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (targetUser) {
+      setTitle('رسالة من إدارة 4R ONLINE');
+      setMessage('');
+      setPromoCode('');
+      setErrorMsg(null);
+    }
+  }, [targetUser?.uid]);
+
+  if (!targetUser) return null;
+
+  const handleSend = async () => {
+    if (title.trim().length < 2) {
+      setErrorMsg('أدخل عنوان الرسالة');
+      return;
+    }
+    if (message.trim().length < 2) {
+      setErrorMsg('اكتب نص الرسالة المراد إرسالها للعميل');
+      return;
+    }
+    setErrorMsg(null);
+    setSending(true);
+    try {
+      await onSend({
+        customerUid: targetUser.uid,
+        customerName: targetUser.name,
+        customerEmail: targetUser.email,
+        title: title.trim(),
+        message: message.trim(),
+        promoCode: cleanPromoInput(promoCode) || undefined
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(formatDevErrorAr(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Send className="w-4 h-4 text-[var(--primary)]" />
+            <h3 className="text-base font-extrabold">مراسلة العميل (الموقع والتطبيق)</h3>
+          </div>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl bg-[var(--bg-card)] cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] p-2.5 text-xs space-y-0.5">
+          <p className="font-extrabold">{targetUser.name || 'عميل 4R ONLINE'}</p>
+          <p className="text-[11px] text-[var(--text-muted)]" dir="ltr">
+            {targetUser.email}
+          </p>
+        </div>
+
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="عنوان الرسالة"
+          maxLength={120}
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+        />
+
+        <textarea
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          placeholder="اكتب رسالتك هنا — ستصل للعميل في إشعارات التطبيق والموقع وتذاكر الدعم"
+          rows={4}
+          maxLength={1000}
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+        />
+
+        <input
+          type="text"
+          dir="ltr"
+          value={promoCode}
+          onChange={(e) => setPromoCode(cleanPromoInput(e.target.value))}
+          placeholder="إرفاق برومو كود هدية (اختياري)"
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2 text-xs text-left"
+        />
+
+        {errorMsg && <p className="text-xs font-bold text-rose-400">{errorMsg}</p>}
+
+        <button
+          type="button"
+          disabled={sending}
+          onClick={() => void handleSend()}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm disabled:opacity-50 cursor-pointer"
+        >
+          <Send className="w-4 h-4" />
+          {sending ? 'جاري الإرسال...' : 'إرسال الرسالة الآن'}
         </button>
       </div>
     </div>

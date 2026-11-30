@@ -16,6 +16,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Send,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -27,7 +28,7 @@ import {
   XCircle
 } from 'lucide-react';
 import { Timestamp } from 'firebase/firestore';
-import { formatEgp } from '../../config/storeConfig';
+import { formatEgp, StoreConfig } from '../../config/storeConfig';
 import { DeveloperTab, useStore } from '../../context/StoreContext';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../../data/storeCatalog';
 import { storeRepository } from '../../services/storeRepository';
@@ -63,8 +64,10 @@ import {
 import {
   CatalogEditDraft,
   CatalogItemEditorModal,
+  formatDevErrorAr,
   GameEditDraft,
-  GameTitleEditorModal
+  GameTitleEditorModal,
+  SendCustomerMessageModal
 } from './DeveloperDialogs';
 import {
   DeveloperMarketingTab,
@@ -102,6 +105,7 @@ function formatDevMillis(ms?: number | null): string {
 
 export const DeveloperStudioScreen: React.FC = () => {
   const {
+    currentUser,
     developerStudioOpen,
     developerStudioTab: activeDevTab,
     setDeveloperStudioTab: setActiveDevTab,
@@ -128,6 +132,8 @@ export const DeveloperStudioScreen: React.FC = () => {
     openTicketChat,
     showMessage
   } = useStore();
+
+  const [directMessageTarget, setDirectMessageTarget] = useState<UserProfile | null>(null);
 
   if (!developerStudioOpen || !isAdminUser) return null;
 
@@ -266,6 +272,20 @@ export const DeveloperStudioScreen: React.FC = () => {
                 tickets={adminTickets}
                 onOpenTicket={(t) => openTicketChat(t, true)}
                 onCopyText={handleCopyText}
+                onNotifyError={showMessage}
+                onMessageOrderCustomer={(order) =>
+                  setDirectMessageTarget(
+                    adminUsers.find((u) => u.uid === order.userId) ?? {
+                      uid: order.userId,
+                      name: order.userName || order.recipientName || 'عميل 4R ONLINE',
+                      email: order.customerEmail || '',
+                      phone: order.phone || '',
+                      points: 0,
+                      referralCode: '',
+                      role: 'user'
+                    }
+                  )
+                }
                 onUpdateOrderStatus={async (o, nextStatus, verified, msg) => {
                   await storeRepository.updateOrderStatusAdmin(
                     o.userId,
@@ -295,7 +315,17 @@ export const DeveloperStudioScreen: React.FC = () => {
               <DeveloperUsersTab
                 users={adminUsers}
                 onCopyText={handleCopyText}
-                onAdjustPoints={async (user, nextPoints) => {
+                onNotifyError={showMessage}
+                onMessageUser={(user) => setDirectMessageTarget(user)}
+                onAdjustPointsDelta={async (user, delta) => {
+                  await storeRepository.adjustUserPointsDeltaAdmin(user.uid, delta);
+                  showMessage(
+                    delta >= 0
+                      ? `تمت إضافة ${delta} نقطة إلى ${user.name}`
+                      : `تم خصم ${Math.abs(delta)} نقطة من ${user.name}`
+                  );
+                }}
+                onSetExactPoints={async (user, nextPoints) => {
                   await storeRepository.adjustUserPointsAdmin(user.uid, nextPoints);
                   showMessage(`تم تحديث رصيد ${user.name} إلى ${Math.max(0, nextPoints)} نقطة`);
                 }}
@@ -312,6 +342,7 @@ export const DeveloperStudioScreen: React.FC = () => {
               <DeveloperRedemptionsTab
                 requests={adminRedemptionRequests}
                 onCopyText={handleCopyText}
+                onNotifyError={showMessage}
                 onConfirmDelivery={async (req) => {
                   const issuedCode = await storeRepository.updateRedemptionRequestAdmin(
                     req,
@@ -328,7 +359,7 @@ export const DeveloperStudioScreen: React.FC = () => {
                     req,
                     RedemptionStatus.REJECTED
                   );
-                  showMessage('تم رفض طلب الاسترداد وإعادة النقاط المتاحة للعميل');
+                  showMessage('تم رفض طلب الاسترداد وإبلاغ العميل');
                 }}
                 onDelete={async (req) => {
                   await storeRepository.deleteRedemptionRequestAdmin(req.id);
@@ -340,6 +371,7 @@ export const DeveloperStudioScreen: React.FC = () => {
             {activeDevTab === 'warranty' && (
               <DeveloperWarrantyTab
                 requests={adminWarrantyRequests}
+                onNotifyError={showMessage}
                 onUpdateStatus={async (req, status, note) => {
                   await storeRepository.updateWarrantyStatusAdmin(req.userId, req.id, status, note);
                   showMessage('تم تحديث حالة طلب الضمان');
@@ -355,6 +387,7 @@ export const DeveloperStudioScreen: React.FC = () => {
               <DeveloperCatalogTab
                 remoteCatalogItems={remoteCatalogItems}
                 storeSettings={storeSettings}
+                onNotifyError={showMessage}
                 onSaveCatalogItem={async (id, item) => {
                   await storeRepository.saveCatalogItem(id, item);
                   showMessage('تم حفظ العنصر في الكتالوج');
@@ -378,6 +411,7 @@ export const DeveloperStudioScreen: React.FC = () => {
                 announcements={storeAnnouncements}
                 games={games}
                 storeSettings={storeSettings}
+                onNotifyError={showMessage}
                 onSaveFlashOffer={async (id, item) => {
                   await storeRepository.saveCatalogItem(id, item);
                   showMessage('تم حفظ العرض بنجاح');
@@ -390,17 +424,24 @@ export const DeveloperStudioScreen: React.FC = () => {
                   await storeRepository.savePromoCode(id, promo);
                   showMessage('تم حفظ البرومو كود');
                 }}
-                onDeletePromo={async (id) => {
-                  await storeRepository.deletePromoCode(id);
-                  showMessage('تم حذف البرومو كود');
+                onDeletePromo={async (id, code) => {
+                  await storeRepository.deletePromoCode(id, code);
+                  showMessage(`تم حذف البرومو كود ${code ?? id}`);
                 }}
                 onSavePromoV2={async (promo) => {
                   await storeRepository.savePromoCodeV2Admin(promo);
                   showMessage(`تم حفظ الكود ${promo.code}`);
                 }}
-                onDeletePromoV2={async (code) => {
-                  await storeRepository.deletePromoCodeV2Admin(code);
+                onDeletePromoV2={async (docId, code) => {
+                  await storeRepository.deletePromoCodeV2Admin(docId, code);
                   showMessage(`تم حذف الكود ${code}`);
+                }}
+                onRestoreDefaultPromos={async () => {
+                  await storeRepository.saveStoreSettings({
+                    ...storeSettings,
+                    disabledDefaultPromos: []
+                  });
+                  showMessage('تمت استعادة الأكواد الافتراضية');
                 }}
                 onSaveReward={async (id, reward) => {
                   await storeRepository.saveRewardAdmin(id, reward);
@@ -411,52 +452,12 @@ export const DeveloperStudioScreen: React.FC = () => {
                   showMessage('تم حذف المكافأة');
                 }}
                 onSeedDefaultRewards={async () => {
-                  const defaults = [
-                    {
-                      id: 'rw_hydrogel',
-                      title: 'اسكرينة هيدروجيل أصلية مجانية',
-                      description: 'حماية كاملة للشاشة بالتركيب المجاني عند طلبك القادم',
-                      requiredPoints: 100,
-                      type: 'free_item' as const,
-                      discountPercent: 0,
-                      isActive: true
-                    },
-                    {
-                      id: 'rw_cable',
-                      title: 'كابل شحن سريع مجاني',
-                      description: 'كابل شحن عالي التحمل (Type-C أو iPhone) هدية مجانية',
-                      requiredPoints: 180,
-                      type: 'free_item' as const,
-                      discountPercent: 0,
-                      isActive: true
-                    },
-                    {
-                      id: 'rw_promo_20',
-                      title: 'برومو كود خصم 20%',
-                      description: 'كود خصم شخصي بنسبة 20% على أي منتج أو شحن لعبة',
-                      requiredPoints: 80,
-                      type: 'promo_code' as const,
-                      discountPercent: 20,
-                      isActive: true
-                    },
-                    {
-                      id: 'rw_promo_50',
-                      title: 'برومو كود خصم 50% VIP',
-                      description: 'أقوى خصم بنسبة 50% لمرة واحدة على طلبك القادم',
-                      requiredPoints: 220,
-                      type: 'promo_code' as const,
-                      discountPercent: 50,
-                      isActive: true
-                    }
-                  ];
-                  for (const rw of defaults) {
-                    await storeRepository.saveRewardAdmin(rw.id, rw);
-                  }
+                  await storeRepository.seedDefaultRewardsAdmin();
                   showMessage('تمت إضافة باقة المكافآت المقترحة بنجاح');
                 }}
                 onSaveAnnouncement={async (id, ann, isEdit) => {
                   await storeRepository.saveAnnouncement(id, ann, isEdit);
-                  showMessage(isEdit ? 'تم تحديث الإشعار' : 'تم إرسال الإشعار للعملاء');
+                  showMessage(isEdit ? 'تم تحديث الإشعار' : 'تم إرسال الإشعار للويب والتطبيق');
                 }}
                 onDeleteAnnouncement={async (id) => {
                   await storeRepository.deleteAnnouncement(id);
@@ -468,6 +469,7 @@ export const DeveloperStudioScreen: React.FC = () => {
             {activeDevTab === 'ui_images' && (
               <DeveloperUiImagesTab
                 uiSlots={uiSlots}
+                onNotifyError={showMessage}
                 onSaveSlot={async (slotId, item) => {
                   await storeRepository.saveCatalogItem(slotId, item);
                   showMessage('تم تحديث صورة الواجهة');
@@ -483,6 +485,7 @@ export const DeveloperStudioScreen: React.FC = () => {
               <DeveloperSettingsTab
                 settings={storeSettings}
                 currentUsername={developerAuthRecord?.username ?? 'admin'}
+                onNotifyError={showMessage}
                 onSaveSettings={async (next) => {
                   await storeRepository.saveStoreSettings(next);
                   showMessage('تم حفظ إعدادات المتجر بنجاح');
@@ -494,6 +497,19 @@ export const DeveloperStudioScreen: React.FC = () => {
           </main>
         </>
       )}
+
+      <SendCustomerMessageModal
+        targetUser={directMessageTarget}
+        onClose={() => setDirectMessageTarget(null)}
+        onSend={async (params) => {
+          await storeRepository.sendDirectMessageToCustomerAdmin({
+            ...params,
+            senderUid: currentUser?.uid ?? 'admin',
+            senderName: 'إدارة 4R ONLINE'
+          });
+          showMessage(`تم إرسال الرسالة إلى ${params.customerName || 'العميل'} (الويب والتطبيق)`);
+        }}
+      />
     </div>
   );
 };
@@ -719,6 +735,7 @@ const DeveloperOrdersTab: React.FC<{
   orders: StoreOrder[];
   tickets: SupportTicket[];
   onOpenTicket: (t: SupportTicket) => void;
+  onMessageOrderCustomer: (order: StoreOrder) => void;
   onCopyText: (text: string, label: string) => Promise<void>;
   onUpdateOrderStatus: (
     o: StoreOrder,
@@ -728,14 +745,17 @@ const DeveloperOrdersTab: React.FC<{
   ) => Promise<void>;
   onDeleteOrder: (o: StoreOrder) => Promise<void>;
   onDeleteAllOrders: (list: StoreOrder[]) => Promise<void>;
+  onNotifyError: (msg: string) => void;
 }> = ({
   orders,
   tickets,
   onOpenTicket,
+  onMessageOrderCustomer,
   onCopyText,
   onUpdateOrderStatus,
   onDeleteOrder,
-  onDeleteAllOrders
+  onDeleteAllOrders,
+  onNotifyError
 }) => {
   const [filter, setFilter] = useState<'awaiting' | 'processing' | 'completed' | 'cancelled' | 'all'>(
     'awaiting'
@@ -743,6 +763,19 @@ const DeveloperOrdersTab: React.FC<{
   const [search, setSearch] = useState('');
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [pendingDeleteOrderId, setPendingDeleteOrderId] = useState<string | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+
+  const runOrderAction = async (orderId: string, fn: () => Promise<void>) => {
+    if (busyOrderId) return;
+    setBusyOrderId(orderId);
+    try {
+      await fn();
+    } catch (err) {
+      onNotifyError(formatDevErrorAr(err));
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
 
   const counts = useMemo(
     () => ({
@@ -875,12 +908,19 @@ const DeveloperOrdersTab: React.FC<{
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        order.paymentVerified
+                        order.paymentVerified ||
+                        (order.isTopLevelOrder &&
+                          (status === OrderStatus.PROCESSING || status === OrderStatus.COMPLETED))
                           ? 'bg-emerald-500/15 text-emerald-400'
                           : 'bg-amber-500/15 text-amber-400'
                       }`}
                     >
-                      {order.paymentVerified ? 'تم التحقق من الدفع' : 'دفع غير مؤكد'}
+                      {order.paymentVerified
+                        ? 'تم التحقق من الدفع'
+                        : order.isTopLevelOrder &&
+                            (status === OrderStatus.PROCESSING || status === OrderStatus.COMPLETED)
+                          ? 'طلب تطبيق مؤكد'
+                          : 'دفع غير مؤكد'}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -889,11 +929,12 @@ const DeveloperOrdersTab: React.FC<{
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={async () => {
+                          disabled={busyOrderId !== null}
+                          onClick={() => {
                             setPendingDeleteOrderId(null);
-                            await onDeleteOrder(order);
+                            void runOrderAction(order.id, () => onDeleteOrder(order));
                           }}
-                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold disabled:opacity-50 cursor-pointer"
                         >
                           تأكيد الحذف
                         </button>
@@ -908,8 +949,9 @@ const DeveloperOrdersTab: React.FC<{
                     ) : (
                       <button
                         type="button"
+                        disabled={busyOrderId !== null}
                         onClick={() => setPendingDeleteOrderId(order.id)}
-                        className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                        className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 disabled:opacity-50 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1017,18 +1059,21 @@ const DeveloperOrdersTab: React.FC<{
                 <div className="flex flex-wrap gap-2 pt-1">
                   {!isFinal && (
                     <>
-                      {!order.paymentVerified && (
+                      {!order.paymentVerified && status !== OrderStatus.PROCESSING && (
                         <button
                           type="button"
+                          disabled={busyOrderId !== null}
                           onClick={() =>
-                            void onUpdateOrderStatus(
-                              order,
-                              OrderStatus.PROCESSING,
-                              true,
-                              `تم تأكيد دفع الطلب ${order.orderNumber}`
+                            void runOrderAction(order.id, () =>
+                              onUpdateOrderStatus(
+                                order,
+                                OrderStatus.PROCESSING,
+                                true,
+                                `تم تأكيد دفع الطلب ${order.orderNumber}`
+                              )
                             )
                           }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                         >
                           <CheckCircle2 className="w-4 h-4" />
                           تأكيد الدفع والتنفيذ
@@ -1037,15 +1082,18 @@ const DeveloperOrdersTab: React.FC<{
                       {status !== OrderStatus.PROCESSING && order.paymentVerified && (
                         <button
                           type="button"
+                          disabled={busyOrderId !== null}
                           onClick={() =>
-                            void onUpdateOrderStatus(
-                              order,
-                              OrderStatus.PROCESSING,
-                              true,
-                              `تم تحويل الطلب ${order.orderNumber} لقيد التنفيذ`
+                            void runOrderAction(order.id, () =>
+                              onUpdateOrderStatus(
+                                order,
+                                OrderStatus.PROCESSING,
+                                true,
+                                `تم تحويل الطلب ${order.orderNumber} لقيد التنفيذ`
+                              )
                             )
                           }
-                          className="px-3.5 py-2 rounded-xl bg-cyan-500/20 text-cyan-400 text-xs font-extrabold cursor-pointer"
+                          className="px-3.5 py-2 rounded-xl bg-cyan-500/20 text-cyan-400 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                         >
                           قيد التنفيذ
                         </button>
@@ -1053,45 +1101,54 @@ const DeveloperOrdersTab: React.FC<{
                       {status !== OrderStatus.PENDING && (
                         <button
                           type="button"
+                          disabled={busyOrderId !== null}
                           onClick={() =>
-                            void onUpdateOrderStatus(
-                              order,
-                              OrderStatus.PENDING,
-                              order.paymentVerified,
-                              `تم تحويل الطلب ${order.orderNumber} لقيد التجهيز`
+                            void runOrderAction(order.id, () =>
+                              onUpdateOrderStatus(
+                                order,
+                                OrderStatus.PENDING,
+                                order.paymentVerified,
+                                `تم تحويل الطلب ${order.orderNumber} لقيد التجهيز`
+                              )
                             )
                           }
-                          className="px-3 py-2 rounded-xl bg-amber-500/15 text-amber-400 text-xs font-bold cursor-pointer"
+                          className="px-3 py-2 rounded-xl bg-amber-500/15 text-amber-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
                         >
                           قيد التجهيز
                         </button>
                       )}
                       <button
                         type="button"
+                        disabled={busyOrderId !== null}
                         onClick={() =>
-                          void onUpdateOrderStatus(
-                            order,
-                            OrderStatus.COMPLETED,
-                            true,
-                            `تم إكمال الطلب ${order.orderNumber}`
+                          void runOrderAction(order.id, () =>
+                            onUpdateOrderStatus(
+                              order,
+                              OrderStatus.COMPLETED,
+                              true,
+                              `تم إكمال الطلب ${order.orderNumber}`
+                            )
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                       >
                         <CheckCheck className="w-4 h-4" />
                         تحديث إلى مكتمل
                       </button>
                       <button
                         type="button"
+                        disabled={busyOrderId !== null}
                         onClick={() =>
-                          void onUpdateOrderStatus(
-                            order,
-                            OrderStatus.CANCELLED,
-                            order.paymentVerified,
-                            `تم إلغاء الطلب ${order.orderNumber}`
+                          void runOrderAction(order.id, () =>
+                            onUpdateOrderStatus(
+                              order,
+                              OrderStatus.CANCELLED,
+                              order.paymentVerified,
+                              `تم إلغاء الطلب ${order.orderNumber}`
+                            )
                           )
                         }
-                        className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
                       >
                         إلغاء الطلب
                       </button>
@@ -1105,6 +1162,16 @@ const DeveloperOrdersTab: React.FC<{
                     >
                       <MessageSquare className="w-3.5 h-3.5" />
                       محادثة تذكرة الطلب
+                    </button>
+                  )}
+                  {order.userId && (
+                    <button
+                      type="button"
+                      onClick={() => onMessageOrderCustomer(order)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/15 text-cyan-300 text-xs font-bold cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      مراسلة العميل
                     </button>
                   )}
                 </div>
@@ -1131,11 +1198,12 @@ const DeveloperOrdersTab: React.FC<{
               </button>
               <button
                 type="button"
-                onClick={async () => {
+                disabled={busyOrderId !== null}
+                onClick={() => {
                   setConfirmDeleteAll(false);
-                  await onDeleteAllOrders(orders);
+                  void runOrderAction('__all__', () => onDeleteAllOrders(orders));
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-rose-500 text-white text-xs font-extrabold cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-rose-500 text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer"
               >
                 حذف الكل
               </button>
@@ -1150,11 +1218,35 @@ const DeveloperOrdersTab: React.FC<{
 const DeveloperUsersTab: React.FC<{
   users: UserProfile[];
   onCopyText: (text: string, label: string) => Promise<void>;
-  onAdjustPoints: (user: UserProfile, nextPoints: number) => Promise<void>;
+  onMessageUser: (user: UserProfile) => void;
+  onAdjustPointsDelta: (user: UserProfile, delta: number) => Promise<void>;
+  onSetExactPoints: (user: UserProfile, nextPoints: number) => Promise<void>;
   onGrantReferralReward: (invited: UserProfile, inviter: UserProfile) => Promise<void>;
-}> = ({ users, onCopyText, onAdjustPoints, onGrantReferralReward }) => {
+  onNotifyError: (msg: string) => void;
+}> = ({
+  users,
+  onCopyText,
+  onMessageUser,
+  onAdjustPointsDelta,
+  onSetExactPoints,
+  onGrantReferralReward,
+  onNotifyError
+}) => {
   const [search, setSearch] = useState('');
   const [customPointsDraft, setCustomPointsDraft] = useState<Record<string, string>>({});
+  const [busyUid, setBusyUid] = useState<string | null>(null);
+
+  const runUserAction = async (uid: string, fn: () => Promise<void>) => {
+    if (busyUid) return;
+    setBusyUid(uid);
+    try {
+      await fn();
+    } catch (err) {
+      onNotifyError(formatDevErrorAr(err));
+    } finally {
+      setBusyUid(null);
+    }
+  };
 
   const usersByRefCode = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -1227,6 +1319,16 @@ const DeveloperUsersTab: React.FC<{
               Boolean(inviter) &&
               inviter?.uid !== user.uid &&
               !user.referralRewarded;
+            const draftStr = (customPointsDraft[user.uid] ?? '').trim();
+            const parsedCustomPts = draftStr
+              ? Number(StoreConfig.normalizeDigits(draftStr))
+              : Number.NaN;
+            const isValidCustomPts =
+              draftStr.length > 0 &&
+              Number.isFinite(parsedCustomPts) &&
+              parsedCustomPts >= 0 &&
+              parsedCustomPts <= 1000000;
+            const isUserBusy = busyUid === user.uid;
 
             return (
               <div
@@ -1279,38 +1381,60 @@ const DeveloperUsersTab: React.FC<{
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-amber-500/15 border border-amber-400/30 px-3 py-1.5 text-center shrink-0">
-                    <p className="text-base font-black text-amber-400">{user.points}</p>
-                    <p className="text-[10px] font-bold text-amber-300">نقطة</p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onMessageUser(user)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-xs font-extrabold hover:bg-cyan-500/25 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      مراسلة
+                    </button>
+                    <div className="rounded-xl bg-amber-500/15 border border-amber-400/30 px-3 py-1.5 text-center">
+                      <p className="text-base font-black text-amber-400">{user.points}</p>
+                      <p className="text-[10px] font-bold text-amber-300">نقطة</p>
+                    </div>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-color)]/60">
                   <button
                     type="button"
-                    onClick={() => void onAdjustPoints(user, user.points + 10)}
-                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-extrabold cursor-pointer"
+                    disabled={isUserBusy}
+                    onClick={() =>
+                      void runUserAction(user.uid, () => onAdjustPointsDelta(user, 10))
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                   >
                     +10
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onAdjustPoints(user, user.points + 25)}
-                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-extrabold cursor-pointer"
+                    disabled={isUserBusy}
+                    onClick={() =>
+                      void runUserAction(user.uid, () => onAdjustPointsDelta(user, 25))
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                   >
                     +25
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onAdjustPoints(user, Math.max(0, user.points - 10))}
-                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-extrabold cursor-pointer"
+                    disabled={isUserBusy}
+                    onClick={() =>
+                      void runUserAction(user.uid, () => onAdjustPointsDelta(user, -10))
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                   >
                     -10
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onAdjustPoints(user, Math.max(0, user.points - 25))}
-                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-extrabold cursor-pointer"
+                    disabled={isUserBusy}
+                    onClick={() =>
+                      void runUserAction(user.uid, () => onAdjustPointsDelta(user, -25))
+                    }
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
                   >
                     -25
                   </button>
@@ -1319,6 +1443,7 @@ const DeveloperUsersTab: React.FC<{
                     <input
                       type="number"
                       min={0}
+                      max={1000000}
                       value={customPointsDraft[user.uid] ?? ''}
                       onChange={(e) =>
                         setCustomPointsDraft((prev) => ({ ...prev, [user.uid]: e.target.value }))
@@ -1328,13 +1453,15 @@ const DeveloperUsersTab: React.FC<{
                     />
                     <button
                       type="button"
+                      disabled={isUserBusy || !isValidCustomPts}
                       onClick={() => {
-                        const val = Number(customPointsDraft[user.uid]);
-                        if (!Number.isFinite(val) || val < 0) return;
-                        void onAdjustPoints(user, val);
-                        setCustomPointsDraft((prev) => ({ ...prev, [user.uid]: '' }));
+                        if (!isValidCustomPts) return;
+                        void runUserAction(user.uid, async () => {
+                          await onSetExactPoints(user, Math.round(parsedCustomPts));
+                          setCustomPointsDraft((prev) => ({ ...prev, [user.uid]: '' }));
+                        });
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold disabled:opacity-40 cursor-pointer"
                     >
                       تعيين
                     </button>
@@ -1343,8 +1470,11 @@ const DeveloperUsersTab: React.FC<{
                   {canGrantReferral && inviter && (
                     <button
                       type="button"
-                      onClick={() => void onGrantReferralReward(user, inviter)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold hover:bg-amber-400 cursor-pointer"
+                      disabled={isUserBusy}
+                      onClick={() =>
+                        void runUserAction(user.uid, () => onGrantReferralReward(user, inviter))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       تفعيل مكافأة الدعوة (+30 لـ {inviter.name} / +20 للعميل)
@@ -1366,9 +1496,24 @@ const DeveloperRedemptionsTab: React.FC<{
   onConfirmDelivery: (req: RedemptionRequest) => Promise<void>;
   onReject: (req: RedemptionRequest) => Promise<void>;
   onDelete: (req: RedemptionRequest) => Promise<void>;
-}> = ({ requests, onCopyText, onConfirmDelivery, onReject, onDelete }) => {
+  onNotifyError: (msg: string) => void;
+}> = ({ requests, onCopyText, onConfirmDelivery, onReject, onDelete, onNotifyError }) => {
   const [filter, setFilter] = useState<'pending' | 'completed' | 'rejected' | 'all'>('pending');
   const [search, setSearch] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  const runRedemptionAction = async (id: string, fn: () => Promise<void>) => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      await fn();
+    } catch (err) {
+      onNotifyError(formatDevErrorAr(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const counts = useMemo(
     () => ({
@@ -1458,13 +1603,37 @@ const DeveloperRedemptionsTab: React.FC<{
                   </div>
                   <div className="flex items-center gap-2">
                     <RedemptionStatusChip statusKey={req.status} />
-                    <button
-                      type="button"
-                      onClick={() => void onDelete(req)}
-                      className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {pendingDeleteId === req.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId !== null}
+                          onClick={() => {
+                            setPendingDeleteId(null);
+                            void runRedemptionAction(req.id, () => onDelete(req));
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          تأكيد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId !== null}
+                        onClick={() => setPendingDeleteId(req.id)}
+                        className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1504,16 +1673,20 @@ const DeveloperRedemptionsTab: React.FC<{
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => void onConfirmDelivery(req)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 cursor-pointer"
+                      disabled={busyId !== null}
+                      onClick={() =>
+                        void runRedemptionAction(req.id, () => onConfirmDelivery(req))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       تأكيد التسليم (خصم {req.pointsDeducted} نقطة)
                     </button>
                     <button
                       type="button"
-                      onClick={() => void onReject(req)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold hover:bg-rose-500/25 cursor-pointer"
+                      disabled={busyId !== null}
+                      onClick={() => void runRedemptionAction(req.id, () => onReject(req))}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
                     >
                       <XCircle className="w-4 h-4" />
                       رفض وإرجاع النقاط
@@ -1537,12 +1710,27 @@ const DeveloperWarrantyTab: React.FC<{
     note: string
   ) => Promise<void>;
   onDeleteRequest: (req: WarrantyReplacementRequest) => Promise<void>;
-}> = ({ requests, onUpdateStatus, onDeleteRequest }) => {
+  onNotifyError: (msg: string) => void;
+}> = ({ requests, onUpdateStatus, onDeleteRequest, onNotifyError }) => {
   const [notesMap, setNotesMap] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'completed' | 'rejected'>(
     'all'
   );
   const [search, setSearch] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  const runWarrantyAction = async (id: string, fn: () => Promise<void>) => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      await fn();
+    } catch (err) {
+      onNotifyError(formatDevErrorAr(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const counts = useMemo(
     () => ({
@@ -1637,14 +1825,38 @@ const DeveloperWarrantyTab: React.FC<{
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <WarrantyStatusChip statusKey={w.status} />
-                    <button
-                      type="button"
-                      title="حذف طلب الضمان"
-                      onClick={() => void onDeleteRequest(w)}
-                      className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {pendingDeleteId === w.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId !== null}
+                          onClick={() => {
+                            setPendingDeleteId(null);
+                            void runWarrantyAction(w.id, () => onDeleteRequest(w));
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          تأكيد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId !== null}
+                        title="حذف طلب الضمان"
+                        onClick={() => setPendingDeleteId(w.id)}
+                        className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1686,8 +1898,11 @@ const DeveloperWarrantyTab: React.FC<{
                   />
                   <button
                     type="button"
-                    onClick={() => void onUpdateStatus(w, status, noteVal)}
-                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-bold text-[var(--primary)] cursor-pointer"
+                    disabled={busyId !== null}
+                    onClick={() =>
+                      void runWarrantyAction(w.id, () => onUpdateStatus(w, status, noteVal))
+                    }
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs font-bold text-[var(--primary)] disabled:opacity-50 cursor-pointer"
                   >
                     حفظ الملاحظة
                   </button>
@@ -1697,8 +1912,13 @@ const DeveloperWarrantyTab: React.FC<{
                   {status !== ReplacementStatus.PENDING && (
                     <button
                       type="button"
-                      onClick={() => void onUpdateStatus(w, ReplacementStatus.PENDING, noteVal)}
-                      className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-400 text-xs font-bold cursor-pointer"
+                      disabled={busyId !== null}
+                      onClick={() =>
+                        void runWarrantyAction(w.id, () =>
+                          onUpdateStatus(w, ReplacementStatus.PENDING, noteVal)
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
                     >
                       إرجاع لقيد المراجعة
                     </button>
@@ -1706,8 +1926,13 @@ const DeveloperWarrantyTab: React.FC<{
                   {status !== ReplacementStatus.APPROVED && (
                     <button
                       type="button"
-                      onClick={() => void onUpdateStatus(w, ReplacementStatus.APPROVED, noteVal)}
-                      className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-400 text-xs font-bold cursor-pointer"
+                      disabled={busyId !== null}
+                      onClick={() =>
+                        void runWarrantyAction(w.id, () =>
+                          onUpdateStatus(w, ReplacementStatus.APPROVED, noteVal)
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
                     >
                       موافقة على الاستبدال
                     </button>
@@ -1715,8 +1940,13 @@ const DeveloperWarrantyTab: React.FC<{
                   {status !== ReplacementStatus.COMPLETED && (
                     <button
                       type="button"
-                      onClick={() => void onUpdateStatus(w, ReplacementStatus.COMPLETED, noteVal)}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-400 text-xs font-bold cursor-pointer"
+                      disabled={busyId !== null}
+                      onClick={() =>
+                        void runWarrantyAction(w.id, () =>
+                          onUpdateStatus(w, ReplacementStatus.COMPLETED, noteVal)
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
                     >
                       تم الاستبدال
                     </button>
@@ -1724,8 +1954,13 @@ const DeveloperWarrantyTab: React.FC<{
                   {status !== ReplacementStatus.REJECTED && (
                     <button
                       type="button"
-                      onClick={() => void onUpdateStatus(w, ReplacementStatus.REJECTED, noteVal)}
-                      className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 text-xs font-bold cursor-pointer"
+                      disabled={busyId !== null}
+                      onClick={() =>
+                        void runWarrantyAction(w.id, () =>
+                          onUpdateStatus(w, ReplacementStatus.REJECTED, noteVal)
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
                     >
                       رفض
                     </button>
@@ -1796,13 +2031,34 @@ const DeveloperCatalogTab: React.FC<{
   storeSettings: ReturnType<typeof useStore>['storeSettings'];
   onSaveCatalogItem: (id: string, item: RemoteCatalogItem) => Promise<void>;
   onDeleteCatalogItem: (id: string) => Promise<void>;
-}> = ({ remoteCatalogItems, storeSettings, onSaveCatalogItem, onDeleteCatalogItem }) => {
+  onNotifyError: (msg: string) => void;
+}> = ({
+  remoteCatalogItems,
+  storeSettings,
+  onSaveCatalogItem,
+  onDeleteCatalogItem,
+  onNotifyError
+}) => {
   const [subTab, setSubTab] = useState<'accessories' | 'packages' | 'games'>('accessories');
   const [search, setSearch] = useState('');
   const [accCategoryFilter, setAccCategoryFilter] = useState<string>(StoreCategory.ALL);
   const [pkgGameFilter, setPkgGameFilter] = useState<string>('all');
   const [itemDraft, setItemDraft] = useState<CatalogEditDraft | null>(null);
   const [gameDraft, setGameDraft] = useState<GameEditDraft | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  const runCatalogInline = async (id: string, fn: () => Promise<void>) => {
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      await fn();
+    } catch (err) {
+      onNotifyError(formatDevErrorAr(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const remoteMap = useMemo(() => {
     const m = new Map<string, RemoteCatalogItem>();
@@ -2095,56 +2351,62 @@ const DeveloperCatalogTab: React.FC<{
   );
 
   const toggleAccessoryActive = (p: DevAccessoryRow) =>
-    onSaveCatalogItem(p.id, {
-      id: p.id,
-      itemKind: 'accessory',
-      titleAr: p.titleAr,
-      subtitleAr: p.subtitleAr || null,
-      descriptionAr: p.descriptionAr || null,
-      categoryKey: p.categoryKey,
-      priceEgp: p.priceEgp,
-      originalPriceEgp: p.originalPriceEgp ?? null,
-      badgeAr: p.badgeAr ?? null,
-      imageData: p.imageData ?? null,
-      featuredDeal: p.featuredDeal,
-      warrantyMonths: p.warrantyMonths,
-      requiresServerZone: false,
-      active: !p.active
-    });
+    runCatalogInline(p.id, () =>
+      onSaveCatalogItem(p.id, {
+        id: p.id,
+        itemKind: 'accessory',
+        titleAr: p.titleAr,
+        subtitleAr: p.subtitleAr || null,
+        descriptionAr: p.descriptionAr || null,
+        categoryKey: p.categoryKey,
+        priceEgp: p.priceEgp,
+        originalPriceEgp: p.originalPriceEgp ?? null,
+        badgeAr: p.badgeAr ?? null,
+        imageData: p.imageData ?? null,
+        featuredDeal: p.featuredDeal,
+        warrantyMonths: p.warrantyMonths,
+        requiresServerZone: false,
+        active: !p.active
+      })
+    );
 
   const togglePackageActive = (pkg: DevPackageRow) =>
-    onSaveCatalogItem(pkg.id, {
-      id: pkg.id,
-      itemKind: 'topup_package',
-      titleAr: pkg.label,
-      gameId: pkg.gameId,
-      amountText: pkg.amountText || pkg.label,
-      priceEgp: pkg.priceEgp,
-      badgeAr: pkg.bonusText ?? null,
-      imageData: pkg.imageData ?? null,
-      featuredDeal: pkg.popular,
-      warrantyMonths: 0,
-      requiresServerZone: false,
-      active: !pkg.active
-    });
+    runCatalogInline(pkg.id, () =>
+      onSaveCatalogItem(pkg.id, {
+        id: pkg.id,
+        itemKind: 'topup_package',
+        titleAr: pkg.label,
+        gameId: pkg.gameId,
+        amountText: pkg.amountText || pkg.label,
+        priceEgp: pkg.priceEgp,
+        badgeAr: pkg.bonusText ?? null,
+        imageData: pkg.imageData ?? null,
+        featuredDeal: pkg.popular,
+        warrantyMonths: 0,
+        requiresServerZone: false,
+        active: !pkg.active
+      })
+    );
 
   const toggleGameActive = (g: DevGameRow) =>
-    onSaveCatalogItem(g.id, {
-      id: g.id,
-      itemKind: 'game_title',
-      titleAr: g.nameAr,
-      nameEn: g.nameEn,
-      currencyNameAr: g.currencyNameAr,
-      deliveryTimeAr: g.deliveryTimeAr,
-      idPlaceholderAr: g.idPlaceholderAr,
-      zonePlaceholderAr: g.zonePlaceholderAr,
-      requiresServerZone: g.requiresServerZone,
-      imageData: g.imageData ?? null,
-      priceEgp: 0,
-      featuredDeal: false,
-      warrantyMonths: 0,
-      active: !g.active
-    });
+    runCatalogInline(g.id, () =>
+      onSaveCatalogItem(g.id, {
+        id: g.id,
+        itemKind: 'game_title',
+        titleAr: g.nameAr,
+        nameEn: g.nameEn,
+        currencyNameAr: g.currencyNameAr,
+        deliveryTimeAr: g.deliveryTimeAr,
+        idPlaceholderAr: g.idPlaceholderAr,
+        zonePlaceholderAr: g.zonePlaceholderAr,
+        requiresServerZone: isCredentialTopUpGame(g.id) ? true : g.requiresServerZone,
+        imageData: g.imageData ?? null,
+        priceEgp: 0,
+        featuredDeal: false,
+        warrantyMonths: 0,
+        active: !g.active
+      })
+    );
 
   return (
     <div className="space-y-4">
@@ -2393,14 +2655,38 @@ const DeveloperCatalogTab: React.FC<{
                     <Edit3 className="w-4 h-4" />
                   </button>
                   {hasRemote && (
-                    <button
-                      type="button"
-                      title={p.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
-                      onClick={() => void onDeleteCatalogItem(p.id)}
-                      className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                    >
-                      {p.isDefault ? <RotateCcw className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-                    </button>
+                    pendingDeleteId === p.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId !== null}
+                          onClick={() => {
+                            setPendingDeleteId(null);
+                            void runCatalogInline(p.id, () => onDeleteCatalogItem(p.id));
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          تأكيد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId !== null}
+                        title={p.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
+                        onClick={() => setPendingDeleteId(p.id)}
+                        className="p-2 rounded-xl bg-rose-500/15 text-rose-400 disabled:opacity-50 cursor-pointer"
+                      >
+                        {p.isDefault ? <RotateCcw className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
+                      </button>
+                    )
                   )}
                 </div>
               </div>
@@ -2504,18 +2790,42 @@ const DeveloperCatalogTab: React.FC<{
                         <Edit3 className="w-4 h-4" />
                       </button>
                       {hasRemote && (
-                        <button
-                          type="button"
-                          title={pkg.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
-                          onClick={() => void onDeleteCatalogItem(pkg.id)}
-                          className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                        >
-                          {pkg.isDefault ? (
-                            <RotateCcw className="w-4 h-4" />
-                          ) : (
-                            <Trash2 className="w-4 h-4" />
-                          )}
-                        </button>
+                        pendingDeleteId === pkg.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={busyId !== null}
+                              onClick={() => {
+                                setPendingDeleteId(null);
+                                void runCatalogInline(pkg.id, () => onDeleteCatalogItem(pkg.id));
+                              }}
+                              className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                            >
+                              تأكيد
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteId(null)}
+                              className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId !== null}
+                            title={pkg.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
+                            onClick={() => setPendingDeleteId(pkg.id)}
+                            className="p-2 rounded-xl bg-rose-500/15 text-rose-400 disabled:opacity-50 cursor-pointer"
+                          >
+                            {pkg.isDefault ? (
+                              <RotateCcw className="w-4 h-4" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
+                          </button>
+                        )
                       )}
                     </div>
                   </div>
@@ -2605,14 +2915,38 @@ const DeveloperCatalogTab: React.FC<{
                     <Edit3 className="w-4 h-4" />
                   </button>
                   {hasRemote && (
-                    <button
-                      type="button"
-                      title={g.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
-                      onClick={() => void onDeleteCatalogItem(g.id)}
-                      className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                    >
-                      {g.isDefault ? <RotateCcw className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-                    </button>
+                    pendingDeleteId === g.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId !== null}
+                          onClick={() => {
+                            setPendingDeleteId(null);
+                            void runCatalogInline(g.id, () => onDeleteCatalogItem(g.id));
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          تأكيد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId !== null}
+                        title={g.isDefault ? 'استعادة الافتراضي' : 'حذف نهائي'}
+                        onClick={() => setPendingDeleteId(g.id)}
+                        className="p-2 rounded-xl bg-rose-500/15 text-rose-400 disabled:opacity-50 cursor-pointer"
+                      >
+                        {g.isDefault ? <RotateCcw className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
+                      </button>
+                    )
                   )}
                 </div>
               </div>

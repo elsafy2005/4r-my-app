@@ -34,6 +34,7 @@ import {
   TicketSenderRole,
   TicketStatus,
   TopUpPackage,
+  UserDirectNotification,
   UserProfile,
   WarrantyReplacementRequest
 } from '../types/store';
@@ -93,8 +94,10 @@ interface StoreContextValue {
   rewards: RewardItem[];
   storeAnnouncements: StoreAnnouncement[];
   activeAnnouncements: StoreAnnouncement[];
+  userNotifications: UserDirectNotification[];
   unreadAnnouncementsCount: number;
   markAllAnnouncementsSeen: () => void;
+  markUserNotificationRead: (notificationId: string) => Promise<void>;
 
   accessories: ProductItem[];
   filteredAccessories: ProductItem[];
@@ -286,6 +289,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [promoCodesV2, setPromoCodesV2] = useState<PromoCodeV2[]>([]);
   const [rewards, setRewards] = useState<RewardItem[]>([]);
   const [storeAnnouncements, setStoreAnnouncements] = useState<StoreAnnouncement[]>([]);
+  const [userNotifications, setUserNotifications] = useState<UserDirectNotification[]>([]);
   const [seenAnnouncementIds, setSeenAnnouncementIds] = useState<Set<string>>(() => loadSeenAnnouncements());
 
   const [userCartItems, setUserCartItems] = useState<CartItem[]>([]);
@@ -346,6 +350,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       if (!user) {
         setUserProfile(null);
+        setUserNotifications([]);
         setRedemptionRequests([]);
         setUserCartItems([]);
         setOrders([]);
@@ -433,6 +438,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const u6 = storeRepository.observeWarrantyRequests(uid, setWarrantyRequests);
     const u7 = storeRepository.observeUserProfile(uid, setUserProfile);
     const u8 = storeRepository.observeUserRedemptionRequests(uid, setRedemptionRequests);
+    const u9 = storeRepository.observeUserNotifications(uid, setUserNotifications);
     return () => {
       u1();
       u2();
@@ -442,6 +448,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       u6();
       u7();
       u8();
+      u9();
     };
   }, [authReady, currentUser]);
 
@@ -494,25 +501,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return Math.max(0, userProfile.points - pendingRedemptionPoints);
   }, [userProfile, pendingRedemptionPoints]);
 
-  // Active ticket chat messages listener
+  // Active ticket chat messages listener (stable on userId + ticket id)
+  const activeChatUserId = activeTicketForChat?.userId ?? null;
+  const activeChatTicketId = activeTicketForChat?.id ?? null;
+
   useEffect(() => {
-    if (!activeTicketForChat) {
+    if (!activeChatUserId || !activeChatTicketId) {
       setActiveTicketMessages([]);
       return;
     }
     return storeRepository.observeTicketMessages(
-      activeTicketForChat.userId,
-      activeTicketForChat.id,
+      activeChatUserId,
+      activeChatTicketId,
       setActiveTicketMessages
     );
-  }, [activeTicketForChat]);
+  }, [activeChatUserId, activeChatTicketId]);
 
-  // Keep activeTicketForChat updated with live ticket status changes
+  // Keep activeTicketForChat updated only when actual ticket fields change
   useEffect(() => {
     if (!activeTicketForChat) return;
     const sourceList = activeTicketIsAdminMode ? adminTickets : tickets;
     const updated = sourceList.find((t) => t.id === activeTicketForChat.id);
-    if (updated) {
+    if (!updated) return;
+
+    const changed =
+      updated.status !== activeTicketForChat.status ||
+      updated.lastMessage !== activeTicketForChat.lastMessage ||
+      updated.unreadForAdmin !== activeTicketForChat.unreadForAdmin ||
+      updated.unreadForCustomer !== activeTicketForChat.unreadForCustomer ||
+      (updated.updatedAt?.toMillis() ?? 0) !== (activeTicketForChat.updatedAt?.toMillis() ?? 0);
+
+    if (changed) {
       setActiveTicketForChat(updated);
     }
   }, [adminTickets, tickets, activeTicketForChat, activeTicketIsAdminMode]);
@@ -765,8 +784,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [remoteCatalogItems]);
 
   const availablePromoRules = useMemo<PromoRule[]>(() => {
+    const disabledDefaults = new Set(
+      (storeSettingsRaw.disabledDefaultPromos ?? []).map((c) => c.trim().toUpperCase())
+    );
     const map = new Map<string, PromoRule>();
-    StoreConfig.PROMO_RULES.forEach((r) => map.set(r.code.toUpperCase(), r));
+    StoreConfig.PROMO_RULES.forEach((r) => {
+      const code = r.code.toUpperCase();
+      if (!disabledDefaults.has(code)) {
+        map.set(code, r);
+      }
+    });
     storePromos.forEach((p) => {
       const code = p.code.trim().toUpperCase();
       if (!p.active) {
@@ -790,7 +817,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     });
     return Array.from(map.values());
-  }, [storePromos, promoCodesV2, currentUser]);
+  }, [storeSettingsRaw.disabledDefaultPromos, storePromos, promoCodesV2, currentUser]);
 
   const activeAnnouncements = useMemo(
     () => storeAnnouncements.filter((a) => a.active),
@@ -798,8 +825,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const unreadAnnouncementsCount = useMemo(
-    () => activeAnnouncements.filter((a) => !seenAnnouncementIds.has(a.id)).length,
-    [activeAnnouncements, seenAnnouncementIds]
+    () =>
+      activeAnnouncements.filter((a) => !seenAnnouncementIds.has(a.id)).length +
+      userNotifications.filter((n) => !n.isRead).length,
+    [activeAnnouncements, seenAnnouncementIds, userNotifications]
+  );
+
+  const markUserNotificationRead = useCallback(
+    async (notificationId: string) => {
+      if (!currentUser) return;
+      await storeRepository.markUserNotificationRead(currentUser.uid, notificationId);
+    },
+    [currentUser]
   );
 
   const markAllAnnouncementsSeen = useCallback(() => {
@@ -811,7 +848,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // ignore
     }
-  }, [activeAnnouncements, seenAnnouncementIds]);
+    if (currentUser) {
+      userNotifications.forEach((n) => {
+        if (!n.isRead) {
+          void storeRepository.markUserNotificationRead(currentUser.uid, n.id);
+        }
+      });
+    }
+  }, [activeAnnouncements, seenAnnouncementIds, currentUser, userNotifications]);
 
   const cartItems = isSignedIn ? userCartItems : guestCartItems;
   const cartTotalUnits = useMemo(
@@ -1187,8 +1231,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
       const isFav = favoriteIds.has(productId);
-      await storeRepository.toggleFavorite(currentUser.uid, productId, isFav);
-      showMessage(isFav ? 'تمت الإزالة من المفضلة' : 'تمت الإضافة إلى المفضلة');
+      try {
+        await storeRepository.toggleFavorite(currentUser.uid, productId, isFav);
+        showMessage(isFav ? 'تمت الإزالة من المفضلة' : 'تمت الإضافة إلى المفضلة');
+      } catch {
+        showMessage('تعذر تحديث المفضلة، حاول مرة أخرى');
+      }
     },
     [currentUser, favoriteIds, promptGuestSignIn, showMessage]
   );
@@ -1214,12 +1262,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         showMessage('أدخل كلمة مرور حساب Roblox بشكل صحيح');
         return false;
       }
-      await storeRepository.saveGameAccount({
-        uid: currentUser.uid,
-        ...params
-      });
-      showMessage('تم حفظ حساب اللعبة بنجاح');
-      return true;
+      try {
+        await storeRepository.saveGameAccount({
+          uid: currentUser.uid,
+          ...params
+        });
+        showMessage('تم حفظ حساب اللعبة بنجاح');
+        return true;
+      } catch {
+        showMessage('تعذر حفظ حساب اللعبة، حاول مرة أخرى');
+        return false;
+      }
     },
     [currentUser, promptGuestSignIn, showMessage]
   );
@@ -1227,8 +1280,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deleteGameAccount = useCallback(
     async (accountId: string) => {
       if (!currentUser) return;
-      await storeRepository.deleteGameAccount(currentUser.uid, accountId);
-      showMessage('تم حذف الحساب المحفوظ');
+      try {
+        await storeRepository.deleteGameAccount(currentUser.uid, accountId);
+        showMessage('تم حذف الحساب المحفوظ');
+      } catch {
+        showMessage('تعذر حذف الحساب، حاول مرة أخرى');
+      }
     },
     [currentUser, showMessage]
   );
@@ -1338,8 +1395,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const cancelCustomerOrder = useCallback(
     async (orderId: string) => {
       if (!currentUser) return;
-      await storeRepository.cancelOrderByCustomer(currentUser.uid, orderId);
-      showMessage('تم إلغاء الطلب');
+      try {
+        await storeRepository.cancelOrderByCustomer(currentUser.uid, orderId);
+        showMessage('تم إلغاء الطلب');
+      } catch {
+        showMessage('تعذر إلغاء الطلب، حاول مرة أخرى');
+      }
     },
     [currentUser, showMessage]
   );
@@ -1347,6 +1408,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const openTicketChat = useCallback((ticket: SupportTicket, adminMode: boolean) => {
     setActiveTicketForChat(ticket);
     setActiveTicketIsAdminMode(adminMode);
+    void storeRepository.markTicketRead(ticket, adminMode);
   }, []);
 
   const closeTicketChat = useCallback(() => {
@@ -1360,18 +1422,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         showMessage('أدخل عنوان التذكرة والرسالة');
         return false;
       }
-      await storeRepository.createTicketForOrder({
-        uid: currentUser.uid,
-        order,
-        subject,
-        initialMessage: message,
-        customerEmail: currentUser.email,
-        customerName: currentUser.displayName || currentUser.email
-      });
-      showMessage('تم فتح التذكرة وإرسالها للإدارة');
-      return true;
+      try {
+        await storeRepository.createTicketForOrder({
+          uid: currentUser.uid,
+          order,
+          subject,
+          initialMessage: message,
+          customerEmail: currentUser.email,
+          customerName: userProfile?.name || currentUser.displayName || currentUser.email
+        });
+        showMessage('تم فتح التذكرة وإرسالها للإدارة');
+        return true;
+      } catch {
+        showMessage('تعذر إرسال التذكرة، حاول مرة أخرى');
+        return false;
+      }
     },
-    [currentUser, showMessage]
+    [currentUser, userProfile?.name, showMessage]
   );
 
   const createGeneralSupportTicket = useCallback(
@@ -1384,17 +1451,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         showMessage('أدخل عنوان الرسالة وتفاصيل استفسارك');
         return false;
       }
-      await storeRepository.createGeneralSupportTicket({
-        uid: currentUser.uid,
-        subject,
-        initialMessage: message,
-        customerEmail: currentUser.email,
-        customerName: currentUser.displayName || currentUser.email
-      });
-      showMessage('تم إرسال رسالتك إلى خدمة العملاء بنجاح');
-      return true;
+      try {
+        await storeRepository.createGeneralSupportTicket({
+          uid: currentUser.uid,
+          subject,
+          initialMessage: message,
+          customerEmail: currentUser.email,
+          customerName: userProfile?.name || currentUser.displayName || currentUser.email
+        });
+        showMessage('تم إرسال رسالتك إلى خدمة العملاء بنجاح');
+        return true;
+      } catch {
+        showMessage('تعذر إرسال الرسالة، حاول مرة أخرى');
+        return false;
+      }
     },
-    [currentUser, promptGuestSignIn, showMessage]
+    [currentUser, userProfile?.name, promptGuestSignIn, showMessage]
   );
 
   const sendChatMessage = useCallback(
@@ -1402,25 +1474,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!currentUser || !activeTicketForChat || !body.trim()) return false;
       const role = activeTicketIsAdminMode ? TicketSenderRole.ADMIN : TicketSenderRole.CUSTOMER;
       const name = activeTicketIsAdminMode
-        ? 'مطور 4R'
-        : currentUser.displayName || currentUser.email || 'عميل 4R';
-      await storeRepository.sendTicketMessage({
-        customerUid: activeTicketForChat.userId,
-        ticketId: activeTicketForChat.id,
-        senderUid: currentUser.uid,
-        senderRole: role,
-        senderName: name,
-        body
-      });
-      return true;
+        ? 'إدارة 4R ONLINE'
+        : userProfile?.name || currentUser.displayName || currentUser.email || 'عميل 4R';
+      try {
+        await storeRepository.sendTicketMessage({
+          customerUid: activeTicketForChat.userId,
+          ticketId: activeTicketForChat.id,
+          senderUid: currentUser.uid,
+          senderRole: role,
+          senderName: name,
+          body,
+          ticketSubject: activeTicketForChat.subject
+        });
+        return true;
+      } catch {
+        showMessage('تعذر إرسال الرسالة، حاول مرة أخرى');
+        return false;
+      }
     },
-    [currentUser, activeTicketForChat, activeTicketIsAdminMode]
+    [currentUser, activeTicketForChat, activeTicketIsAdminMode, userProfile?.name, showMessage]
   );
 
   const updateTicketStatus = useCallback(
     async (ticket: SupportTicket, status: TicketStatus) => {
-      await storeRepository.updateTicketStatus(ticket.userId, ticket.id, ticket, status);
-      showMessage(status === TicketStatus.CLOSED ? 'تم إغلاق التذكرة' : 'تمت إعادة فتح التذكرة');
+      try {
+        await storeRepository.updateTicketStatus(ticket.userId, ticket.id, ticket, status);
+        showMessage(status === TicketStatus.CLOSED ? 'تم إغلاق التذكرة' : 'تمت إعادة فتح التذكرة');
+      } catch {
+        showMessage('تعذر تحديث حالة التذكرة، حاول مرة أخرى');
+      }
     },
     [showMessage]
   );
@@ -1448,19 +1530,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (params.issueDescription.trim().length < 5) {
         return { ok: false, error: 'اشرح سبب طلب الاستبدال أو العيب في 5 أحرف على الأقل' };
       }
-      await storeRepository.submitWarrantyReplacement({
-        uid: currentUser.uid,
-        orderId: params.orderId,
-        orderNumber: params.orderNumber,
-        purchaseTimestampMillis: params.purchaseTimestampMillis,
-        productId: params.productId,
-        productTitle: params.productTitle,
-        customerEmail: currentUser.email,
-        customerPhone: StoreConfig.normalizeEgyptianPhone(params.customerPhone),
-        issueDescription: params.issueDescription
-      });
-      showMessage('تم إرسال طلب الاستبدال بالضمان للمراجعة');
-      return { ok: true };
+      try {
+        await storeRepository.submitWarrantyReplacement({
+          uid: currentUser.uid,
+          orderId: params.orderId,
+          orderNumber: params.orderNumber,
+          purchaseTimestampMillis: params.purchaseTimestampMillis,
+          productId: params.productId,
+          productTitle: params.productTitle,
+          customerEmail: currentUser.email,
+          customerPhone: StoreConfig.normalizeEgyptianPhone(params.customerPhone),
+          issueDescription: params.issueDescription
+        });
+        showMessage('تم إرسال طلب الاستبدال بالضمان للمراجعة');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر إرسال طلب الضمان، حاول مرة أخرى' };
+      }
     },
     [currentUser, promptGuestSignIn, showMessage]
   );
@@ -1510,16 +1596,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (password.length < 6) {
         return { ok: false, error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' };
       }
-      const salt = generateSaltHex(16);
-      const passwordHash = await sha256WithSaltHex(password, salt);
-      await storeRepository.saveDeveloperAuth({
-        username: cleanUser,
-        passwordHash,
-        salt
-      });
-      setIsDeveloperUnlocked(true);
-      showMessage('تم حفظ بيانات دخول استوديو المطور');
-      return { ok: true };
+      try {
+        const salt = generateSaltHex(16);
+        const passwordHash = await sha256WithSaltHex(password, salt);
+        await storeRepository.saveDeveloperAuth({
+          username: cleanUser,
+          passwordHash,
+          salt
+        });
+        setIsDeveloperUnlocked(true);
+        showMessage('تم حفظ بيانات دخول استوديو المطور');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر حفظ بيانات المطور، تحقق من الاتصال' };
+      }
     },
     [showMessage]
   );
@@ -1563,8 +1653,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       rewards,
       storeAnnouncements,
       activeAnnouncements,
+      userNotifications,
       unreadAnnouncementsCount,
       markAllAnnouncementsSeen,
+      markUserNotificationRead,
       accessories,
       filteredAccessories,
       games,
@@ -1660,8 +1752,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       rewards,
       storeAnnouncements,
       activeAnnouncements,
+      userNotifications,
       unreadAnnouncementsCount,
       markAllAnnouncementsSeen,
+      markUserNotificationRead,
       accessories,
       filteredAccessories,
       games,

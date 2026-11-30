@@ -337,6 +337,7 @@
         "androidAppUrl": { "type": "string" },
         "categoryLabels": { "type": "object" },
         "customCategories": { "type": "object" },
+        "disabledDefaultPromos": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -581,6 +582,50 @@
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "userEmail", "itemsDetails", "finalPrice", "status", "timestamp"]
+    },
+    "StoreNotification": {
+      "title": "StoreNotification",
+      "description": "Cross-platform broadcast notification synced to the 4R ONLINE Android app.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "titleAr": { "type": "string" },
+        "body": { "type": "string" },
+        "message": { "type": "string" },
+        "bodyAr": { "type": "string" },
+        "type": { "type": "string", "enum": ["offer", "product", "alert", "announcement"] },
+        "kind": { "type": "string", "enum": ["offer", "product", "alert"] },
+        "promoCode": { "type": "string" },
+        "targetGameId": { "type": "string" },
+        "targetCategoryKey": { "type": "string" },
+        "imageData": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "type", "isActive", "timestamp", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Direct customer notification delivered to a specific user's web and Android inbox.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "body": { "type": "string" },
+        "type": { "type": "string", "enum": ["direct_message", "order_update", "reward_update", "alert"] },
+        "promoCode": { "type": "string" },
+        "senderName": { "type": "string" },
+        "isRead": { "type": "boolean" },
+        "read": { "type": "boolean" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "type", "isRead", "timestamp", "createdAt"]
     }
   },
   "firestore": {
@@ -655,6 +700,14 @@
     "/store_announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/StoreAnnouncement" },
       "description": "Developer broadcast messages and promotional alerts to customers."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/StoreNotification" },
+      "description": "Public cross-platform storewide notifications mirrored for Android 4R ONLINE."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Private user-targeted notifications sent by admin to web and Android."
     }
   }
 }

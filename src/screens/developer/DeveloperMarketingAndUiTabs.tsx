@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Coins,
@@ -51,6 +51,7 @@ import {
   AnnouncementEditorModal,
   ChangeDeveloperAuthModal,
   FlashOfferEditorModal,
+  formatDevErrorAr,
   PromoCodeEditorModal,
   PromoCodeV2EditorModal,
   RewardEditorModal
@@ -70,14 +71,16 @@ export const DeveloperMarketingTab: React.FC<{
   onSaveFlashOffer: (id: string, item: RemoteCatalogItem) => Promise<void>;
   onDeleteCatalogItem: (id: string) => Promise<void>;
   onSavePromo: (id: string, promo: StorePromoCode) => Promise<void>;
-  onDeletePromo: (id: string) => Promise<void>;
+  onDeletePromo: (id: string, code?: string) => Promise<void>;
   onSavePromoV2: (promo: PromoCodeV2) => Promise<void>;
-  onDeletePromoV2: (code: string) => Promise<void>;
+  onDeletePromoV2: (docId: string, code: string) => Promise<void>;
+  onRestoreDefaultPromos?: () => Promise<void>;
   onSaveReward: (id: string, reward: RewardItem) => Promise<void>;
   onDeleteReward: (id: string) => Promise<void>;
   onSeedDefaultRewards: () => Promise<void>;
   onSaveAnnouncement: (id: string, ann: StoreAnnouncement, isEdit: boolean) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
+  onNotifyError?: (msg: string) => void;
 }> = ({
   orders,
   tickets,
@@ -95,11 +98,13 @@ export const DeveloperMarketingTab: React.FC<{
   onDeletePromo,
   onSavePromoV2,
   onDeletePromoV2,
+  onRestoreDefaultPromos,
   onSaveReward,
   onDeleteReward,
   onSeedDefaultRewards,
   onSaveAnnouncement,
-  onDeleteAnnouncement
+  onDeleteAnnouncement,
+  onNotifyError
 }) => {
   const [editingOffer, setEditingOffer] = useState<RemoteCatalogItem | null>(null);
   const [offerModalOpen, setOfferModalOpen] = useState(false);
@@ -116,15 +121,46 @@ export const DeveloperMarketingTab: React.FC<{
   const [editingAnn, setEditingAnn] = useState<StoreAnnouncement | null>(null);
   const [annModalOpen, setAnnModalOpen] = useState(false);
 
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+
+  const runInline = async (key: string, fn: () => Promise<void>) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      await fn();
+    } catch (err) {
+      onNotifyError?.(formatDevErrorAr(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const flashOfferItems = useMemo(
     () => remoteCatalogItems.filter((i) => i.itemKind === 'flash_offer'),
     [remoteCatalogItems]
   );
 
+  const disabledDefaultCodesSet = useMemo(
+    () =>
+      new Set(
+        (storeSettings.disabledDefaultPromos ?? []).map((c) => c.trim().toUpperCase())
+      ),
+    [storeSettings.disabledDefaultPromos]
+  );
+
   const builtInFallbackPromos = useMemo(() => {
-    const existingCodes = new Set(promos.map((p) => p.code.trim().toUpperCase()));
-    return StoreConfig.PROMO_RULES.filter((r) => !existingCodes.has(r.code.trim().toUpperCase()));
-  }, [promos]);
+    const existingV1Codes = new Set(promos.map((p) => p.code.trim().toUpperCase()));
+    const existingV2Codes = new Set(promoCodesV2.map((p) => p.code.trim().toUpperCase()));
+    return StoreConfig.PROMO_RULES.filter((r) => {
+      const code = r.code.trim().toUpperCase();
+      return (
+        !existingV1Codes.has(code) &&
+        !existingV2Codes.has(code) &&
+        !disabledDefaultCodesSet.has(code)
+      );
+    });
+  }, [promos, promoCodesV2, disabledDefaultCodesSet]);
 
   const stats = useMemo(() => {
     const confirmedRevenue = orders
@@ -261,9 +297,14 @@ export const DeveloperMarketingTab: React.FC<{
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    disabled={busyKey !== null}
                     title={offer.active ? 'إخفاء العرض' : 'تفعيل العرض'}
-                    onClick={() => void onSaveFlashOffer(offer.id, { ...offer, active: !offer.active })}
-                    className={`p-2 rounded-xl cursor-pointer ${
+                    onClick={() =>
+                      void runInline(`offer-toggle:${offer.id}`, () =>
+                        onSaveFlashOffer(offer.id, { ...offer, active: !offer.active })
+                      )
+                    }
+                    className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
                       offer.active
                         ? 'bg-emerald-500/15 text-emerald-400'
                         : 'bg-slate-500/20 text-slate-400'
@@ -281,13 +322,38 @@ export const DeveloperMarketingTab: React.FC<{
                   >
                     <Edit3 className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDeleteCatalogItem(offer.id)}
-                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteKey === `offer:${offer.id}` ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => {
+                          setConfirmDeleteKey(null);
+                          void runInline(`offer-del:${offer.id}`, () =>
+                            onDeleteCatalogItem(offer.id)
+                          );
+                        }}
+                        className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                      >
+                        تأكيد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(null)}
+                        className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteKey(`offer:${offer.id}`)}
+                      className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -297,22 +363,35 @@ export const DeveloperMarketingTab: React.FC<{
 
       {/* Promo Codes */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Tag className="w-4 h-4 text-[var(--primary)]" />
             <h3 className="text-sm font-extrabold">أكواد الخصم ({promos.length})</h3>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingPromo(null);
-              setPromoModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            إضافة كود
-          </button>
+          <div className="flex items-center gap-2">
+            {disabledDefaultCodesSet.size > 0 && onRestoreDefaultPromos && (
+              <button
+                type="button"
+                disabled={busyKey !== null}
+                onClick={() => void runInline('restore-defaults', onRestoreDefaultPromos)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-bold text-[var(--text-muted)] hover:text-[var(--primary)] disabled:opacity-50 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                استعادة الافتراضي
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPromo(null);
+                setPromoModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              إضافة كود
+            </button>
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -345,9 +424,14 @@ export const DeveloperMarketingTab: React.FC<{
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  disabled={busyKey !== null}
                   title={p.active ? 'إيقاف الكود' : 'تفعيل الكود'}
-                  onClick={() => void onSavePromo(p.id, { ...p, active: !p.active })}
-                  className={`p-2 rounded-xl cursor-pointer ${
+                  onClick={() =>
+                    void runInline(`promo-toggle:${p.id}`, () =>
+                      onSavePromo(p.id, { ...p, active: !p.active })
+                    )
+                  }
+                  className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
                     p.active
                       ? 'bg-emerald-500/15 text-emerald-400'
                       : 'bg-slate-500/20 text-slate-400'
@@ -365,13 +449,36 @@ export const DeveloperMarketingTab: React.FC<{
                 >
                   <Edit3 className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void onDeletePromo(p.id)}
-                  className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {confirmDeleteKey === `promo:${p.id}` ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => {
+                        setConfirmDeleteKey(null);
+                        void runInline(`promo-del:${p.id}`, () => onDeletePromo(p.id, p.code));
+                      }}
+                      className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                    >
+                      تأكيد
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteKey(null)}
+                      className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteKey(`promo:${p.id}`)}
+                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
           ))}
@@ -379,7 +486,7 @@ export const DeveloperMarketingTab: React.FC<{
           {builtInFallbackPromos.length > 0 && (
             <div className="pt-2 space-y-2">
               <p className="text-[11px] font-bold text-[var(--text-muted)]">
-                أكواد افتراضية نشطة في التطبيق (يمكنك تعديلها أو إيقافها):
+                أكواد افتراضية نشطة في التطبيق (يمكنك تعديلها أو إيقافها أو حذفها نهائياً):
               </p>
               {builtInFallbackPromos.map((rule) => (
                 <div
@@ -420,25 +527,61 @@ export const DeveloperMarketingTab: React.FC<{
                     </button>
                     <button
                       type="button"
+                      disabled={busyKey !== null}
                       onClick={() =>
-                        void onSavePromo(rule.code, {
-                          id: rule.code,
-                          code: rule.code,
-                          discountType: rule.fixedDiscountEgp > 0 ? 'fixed' : 'percent',
-                          discountValue:
-                            rule.fixedDiscountEgp > 0
-                              ? rule.fixedDiscountEgp
-                              : Math.round(rule.percentDiscount * 100),
-                          minOrderEgp: rule.minOrderEgp,
-                          maxDiscountEgp: rule.maxDiscountEgp,
-                          descriptionAr: rule.descriptionAr,
-                          active: false
-                        })
+                        void runInline(`promo-disable:${rule.code}`, () =>
+                          onSavePromo(rule.code, {
+                            id: rule.code,
+                            code: rule.code,
+                            discountType: rule.fixedDiscountEgp > 0 ? 'fixed' : 'percent',
+                            discountValue:
+                              rule.fixedDiscountEgp > 0
+                                ? rule.fixedDiscountEgp
+                                : Math.round(rule.percentDiscount * 100),
+                            minOrderEgp: rule.minOrderEgp,
+                            maxDiscountEgp: rule.maxDiscountEgp,
+                            descriptionAr: rule.descriptionAr,
+                            active: false
+                          })
+                        )
                       }
-                      className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-[11px] font-bold cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 text-amber-400 text-[11px] font-bold disabled:opacity-50 cursor-pointer"
                     >
                       إيقاف
                     </button>
+                    {confirmDeleteKey === `defpromo:${rule.code}` ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => {
+                            setConfirmDeleteKey(null);
+                            void runInline(`promo-deldef:${rule.code}`, () =>
+                              onDeletePromo(rule.code, rule.code)
+                            );
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          تأكيد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        title="حذف الكود الافتراضي نهائياً"
+                        onClick={() => setConfirmDeleteKey(`defpromo:${rule.code}`)}
+                        className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -458,11 +601,12 @@ export const DeveloperMarketingTab: React.FC<{
             {rewards.length === 0 && (
               <button
                 type="button"
-                onClick={() => void onSeedDefaultRewards()}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-400 text-xs font-extrabold cursor-pointer"
+                disabled={busyKey !== null}
+                onClick={() => void runInline('seed-rewards', onSeedDefaultRewards)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-400 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                إضافة الباقة المقترحة
+                {busyKey === 'seed-rewards' ? 'جاري الإضافة...' : 'إضافة الباقة المقترحة'}
               </button>
             )}
             <button
@@ -515,9 +659,14 @@ export const DeveloperMarketingTab: React.FC<{
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    disabled={busyKey !== null}
                     title={rw.isActive ? 'إيقاف المكافأة' : 'تفعيل المكافأة'}
-                    onClick={() => void onSaveReward(rw.id, { ...rw, isActive: !rw.isActive })}
-                    className={`p-2 rounded-xl cursor-pointer ${
+                    onClick={() =>
+                      void runInline(`rw-toggle:${rw.id}`, () =>
+                        onSaveReward(rw.id, { ...rw, isActive: !rw.isActive })
+                      )
+                    }
+                    className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
                       rw.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/20 text-slate-400'
                     }`}
                   >
@@ -533,13 +682,36 @@ export const DeveloperMarketingTab: React.FC<{
                   >
                     <Edit3 className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDeleteReward(rw.id)}
-                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteKey === `rw:${rw.id}` ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => {
+                          setConfirmDeleteKey(null);
+                          void runInline(`rw-del:${rw.id}`, () => onDeleteReward(rw.id));
+                        }}
+                        className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                      >
+                        تأكيد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(null)}
+                        className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteKey(`rw:${rw.id}`)}
+                      className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -573,65 +745,98 @@ export const DeveloperMarketingTab: React.FC<{
           </div>
         ) : (
           <div className="space-y-2">
-            {promoCodesV2.map((p) => (
-              <div
-                key={p.code}
-                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-black text-cyan-400">{p.code}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        p.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+            {promoCodesV2.map((p) => {
+              const rowKey = p.id ?? p.code;
+              return (
+                <div
+                  key={rowKey}
+                  className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-black text-cyan-400">{p.code}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          p.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                        }`}
+                      >
+                        {p.isActive ? 'مفعّل' : 'متوقف'}
+                      </span>
+                      <span className="text-[11px] font-bold text-amber-400">
+                        خصم {p.discountPercent}%
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        الاستخدام: {p.usedCount} / {p.maxUses === 0 ? 'مفتوح' : p.maxUses}
+                      </span>
+                      {p.assignedToUserId && (
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                          خاص بمستخدم
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      title={p.isActive ? 'إيقاف الكود' : 'تفعيل الكود'}
+                      onClick={() =>
+                        void runInline(`pv2-toggle:${rowKey}`, () =>
+                          onSavePromoV2({ ...p, isActive: !p.isActive })
+                        )
+                      }
+                      className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
+                        p.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/20 text-slate-400'
                       }`}
                     >
-                      {p.isActive ? 'مفعّل' : 'متوقف'}
-                    </span>
-                    <span className="text-[11px] font-bold text-amber-400">
-                      خصم {p.discountPercent}%
-                    </span>
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      الاستخدام: {p.usedCount} / {p.maxUses === 0 ? 'مفتوح' : p.maxUses}
-                    </span>
-                    {p.assignedToUserId && (
-                      <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
-                        خاص بمستخدم
-                      </span>
+                      {p.isActive ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPromoV2(p);
+                        setPromoV2ModalOpen(true);
+                      }}
+                      className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    {confirmDeleteKey === `pv2:${rowKey}` ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => {
+                            setConfirmDeleteKey(null);
+                            void runInline(`pv2-del:${rowKey}`, () =>
+                              onDeletePromoV2(p.id ?? p.code, p.code)
+                            );
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                        >
+                          تأكيد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteKey(null)}
+                          className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(`pv2:${rowKey}`)}
+                        className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    title={p.isActive ? 'إيقاف الكود' : 'تفعيل الكود'}
-                    onClick={() => void onSavePromoV2({ ...p, isActive: !p.isActive })}
-                    className={`p-2 rounded-xl cursor-pointer ${
-                      p.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/20 text-slate-400'
-                    }`}
-                  >
-                    {p.isActive ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPromoV2(p);
-                      setPromoV2ModalOpen(true);
-                    }}
-                    className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDeletePromoV2(p.code)}
-                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -641,7 +846,7 @@ export const DeveloperMarketingTab: React.FC<{
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-cyan-400" />
-            <h3 className="text-sm font-extrabold">الرسائل والإشعارات ({announcements.length})</h3>
+            <h3 className="text-sm font-extrabold">الرسائل والإشعارات العامة للويب والتطبيق ({announcements.length})</h3>
           </div>
           <button
             type="button"
@@ -714,11 +919,14 @@ export const DeveloperMarketingTab: React.FC<{
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    disabled={busyKey !== null}
                     title={a.pinned ? 'إلغاء التثبيت' : 'تثبيت'}
                     onClick={() =>
-                      void onSaveAnnouncement(a.id, { ...a, pinned: !a.pinned }, true)
+                      void runInline(`ann-pin:${a.id}`, () =>
+                        onSaveAnnouncement(a.id, { ...a, pinned: !a.pinned }, true)
+                      )
                     }
-                    className={`p-2 rounded-xl cursor-pointer ${
+                    className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
                       a.pinned
                         ? 'bg-amber-500/15 text-amber-400'
                         : 'bg-[var(--bg-surface)] text-[var(--text-muted)]'
@@ -728,11 +936,14 @@ export const DeveloperMarketingTab: React.FC<{
                   </button>
                   <button
                     type="button"
+                    disabled={busyKey !== null}
                     title={a.active ? 'إخفاء الإشعار' : 'تفعيل الإشعار'}
                     onClick={() =>
-                      void onSaveAnnouncement(a.id, { ...a, active: !a.active }, true)
+                      void runInline(`ann-toggle:${a.id}`, () =>
+                        onSaveAnnouncement(a.id, { ...a, active: !a.active }, true)
+                      )
                     }
-                    className={`p-2 rounded-xl cursor-pointer ${
+                    className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
                       a.active
                         ? 'bg-emerald-500/15 text-emerald-400'
                         : 'bg-slate-500/20 text-slate-400'
@@ -750,13 +961,36 @@ export const DeveloperMarketingTab: React.FC<{
                   >
                     <Edit3 className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDeleteAnnouncement(a.id)}
-                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteKey === `ann:${a.id}` ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => {
+                          setConfirmDeleteKey(null);
+                          void runInline(`ann-del:${a.id}`, () => onDeleteAnnouncement(a.id));
+                        }}
+                        className="px-2 py-1 rounded-lg bg-rose-500 text-white text-[10px] font-extrabold cursor-pointer"
+                      >
+                        تأكيد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteKey(null)}
+                        className="px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[10px] font-bold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteKey(`ann:${a.id}`)}
+                      className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -781,7 +1015,11 @@ export const DeveloperMarketingTab: React.FC<{
       />
 
       <PromoCodeV2EditorModal
-        key={editingPromoV2?.code ?? (promoV2ModalOpen ? 'new-promo-v2' : 'closed-promo-v2')}
+        key={
+          editingPromoV2?.id ??
+          editingPromoV2?.code ??
+          (promoV2ModalOpen ? 'new-promo-v2' : 'closed-promo-v2')
+        }
         open={promoV2ModalOpen}
         existing={editingPromoV2}
         onClose={() => setPromoV2ModalOpen(false)}
@@ -813,8 +1051,11 @@ export const DeveloperUiImagesTab: React.FC<{
   uiSlots: Record<string, RemoteCatalogItem>;
   onSaveSlot: (slotId: string, item: RemoteCatalogItem) => Promise<void>;
   onResetSlot: (slotId: string) => Promise<void>;
-}> = ({ uiSlots, onSaveSlot, onResetSlot }) => {
+  onNotifyError?: (msg: string) => void;
+}> = ({ uiSlots, onSaveSlot, onResetSlot, onNotifyError }) => {
   const [urlDrafts, setUrlDrafts] = useState<Record<string, string>>({});
+  const [slotErrors, setSlotErrors] = useState<Record<string, string>>({});
+  const [busySlotId, setBusySlotId] = useState<string | null>(null);
 
   const slotsMeta = [
     {
@@ -845,6 +1086,8 @@ export const DeveloperUiImagesTab: React.FC<{
         const custom = uiSlots[slot.id];
         const preview = custom?.imageData || slot.defaultImg;
         const urlVal = urlDrafts[slot.id] ?? '';
+        const errMsg = slotErrors[slot.id];
+        const isBusy = busySlotId === slot.id;
         return (
           <div
             key={slot.id}
@@ -865,17 +1108,32 @@ export const DeveloperUiImagesTab: React.FC<{
             <img src={preview} alt={slot.label} className="w-full h-32 object-cover rounded-xl" />
 
             <div className="flex items-center gap-2">
-              <label className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--primary)] text-slate-950 py-2 text-xs font-extrabold cursor-pointer">
-                اختيار من الجهاز
+              <label
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--primary)] text-slate-950 py-2 text-xs font-extrabold ${
+                  isBusy ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                }`}
+              >
+                {isBusy ? 'جاري الرفع والحفظ...' : 'اختيار من الجهاز'}
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={isBusy}
                   className="hidden"
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
+                    e.target.value = '';
                     if (!f) return;
-                    const encoded = await encodePickedImageFileToDataUri(f);
-                    if (encoded) {
+                    setSlotErrors((prev) => ({ ...prev, [slot.id]: '' }));
+                    setBusySlotId(slot.id);
+                    try {
+                      const encoded = await encodePickedImageFileToDataUri(f);
+                      if (!encoded) {
+                        setSlotErrors((prev) => ({
+                          ...prev,
+                          [slot.id]: 'تعذر ضغط الصورة أو حجمها كبير جداً'
+                        }));
+                        return;
+                      }
                       await onSaveSlot(slot.id, {
                         id: slot.id,
                         itemKind: 'ui_banner',
@@ -887,6 +1145,12 @@ export const DeveloperUiImagesTab: React.FC<{
                         requiresServerZone: false,
                         active: true
                       });
+                    } catch (err) {
+                      const msg = formatDevErrorAr(err);
+                      setSlotErrors((prev) => ({ ...prev, [slot.id]: msg }));
+                      onNotifyError?.(msg);
+                    } finally {
+                      setBusySlotId(null);
                     }
                   }}
                 />
@@ -895,8 +1159,21 @@ export const DeveloperUiImagesTab: React.FC<{
               {custom && (
                 <button
                   type="button"
-                  onClick={() => void onResetSlot(slot.id)}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold cursor-pointer"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    setSlotErrors((prev) => ({ ...prev, [slot.id]: '' }));
+                    setBusySlotId(slot.id);
+                    try {
+                      await onResetSlot(slot.id);
+                    } catch (err) {
+                      const msg = formatDevErrorAr(err);
+                      setSlotErrors((prev) => ({ ...prev, [slot.id]: msg }));
+                      onNotifyError?.(msg);
+                    } finally {
+                      setBusySlotId(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   افتراضي
@@ -909,36 +1186,55 @@ export const DeveloperUiImagesTab: React.FC<{
                 type="url"
                 dir="ltr"
                 value={urlVal}
-                onChange={(e) =>
-                  setUrlDrafts((prev) => ({ ...prev, [slot.id]: e.target.value }))
-                }
+                onChange={(e) => {
+                  setUrlDrafts((prev) => ({ ...prev, [slot.id]: e.target.value }));
+                  if (errMsg) setSlotErrors((prev) => ({ ...prev, [slot.id]: '' }));
+                }}
                 placeholder="أو رابط صورة مباشر (https://...)"
                 className="flex-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-2.5 py-1.5 text-[11px] text-left"
               />
               <button
                 type="button"
-                disabled={!urlVal.trim()}
+                disabled={!urlVal.trim() || isBusy}
                 onClick={async () => {
                   const clean = urlVal.trim();
                   if (!clean) return;
-                  await onSaveSlot(slot.id, {
-                    id: slot.id,
-                    itemKind: 'ui_banner',
-                    titleAr: slot.label,
-                    imageData: clean,
-                    priceEgp: 0,
-                    featuredDeal: false,
-                    warrantyMonths: 0,
-                    requiresServerZone: false,
-                    active: true
-                  });
-                  setUrlDrafts((prev) => ({ ...prev, [slot.id]: '' }));
+                  if (!/^(https?:\/\/|\/|data:image\/)/i.test(clean)) {
+                    setSlotErrors((prev) => ({
+                      ...prev,
+                      [slot.id]: 'أدخل رابط صورة يبدأ بـ https:// أو http://'
+                    }));
+                    return;
+                  }
+                  setSlotErrors((prev) => ({ ...prev, [slot.id]: '' }));
+                  setBusySlotId(slot.id);
+                  try {
+                    await onSaveSlot(slot.id, {
+                      id: slot.id,
+                      itemKind: 'ui_banner',
+                      titleAr: slot.label,
+                      imageData: clean,
+                      priceEgp: 0,
+                      featuredDeal: false,
+                      warrantyMonths: 0,
+                      requiresServerZone: false,
+                      active: true
+                    });
+                    setUrlDrafts((prev) => ({ ...prev, [slot.id]: '' }));
+                  } catch (err) {
+                    const msg = formatDevErrorAr(err);
+                    setSlotErrors((prev) => ({ ...prev, [slot.id]: msg }));
+                    onNotifyError?.(msg);
+                  } finally {
+                    setBusySlotId(null);
+                  }
                 }}
                 className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] text-[11px] font-bold text-[var(--primary)] disabled:opacity-40 cursor-pointer"
               >
                 تطبيق
               </button>
             </div>
+            {errMsg && <p className="text-[11px] font-bold text-rose-400">{errMsg}</p>}
           </div>
         );
       })}
@@ -952,7 +1248,15 @@ export const DeveloperSettingsTab: React.FC<{
   onSaveSettings: (next: LiveStoreSettings) => Promise<void>;
   onChangeAuth: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   onLockStudio: () => void;
-}> = ({ settings, currentUsername, onSaveSettings, onChangeAuth, onLockStudio }) => {
+  onNotifyError?: (msg: string) => void;
+}> = ({
+  settings,
+  currentUsername,
+  onSaveSettings,
+  onChangeAuth,
+  onLockStudio,
+  onNotifyError
+}) => {
   const [shippingFee, setShippingFee] = useState(String(settings.shippingFeeEgp));
   const [freeThreshold, setFreeThreshold] = useState(String(settings.freeShippingThresholdEgp));
   const [vodafone, setVodafone] = useState(settings.vodafoneCashNumber);
@@ -960,6 +1264,7 @@ export const DeveloperSettingsTab: React.FC<{
   const [notice, setNotice] = useState(settings.storeNoticeBanner ?? '');
   const [androidAppUrl, setAndroidAppUrl] = useState(settings.androidAppUrl ?? '');
   const [androidUrlError, setAndroidUrlError] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [customCategories, setCustomCategories] = useState<Record<string, string>>(
     settings.customCategories
   );
@@ -969,6 +1274,18 @@ export const DeveloperSettingsTab: React.FC<{
   const [newCatName, setNewCatName] = useState('');
   const [saving, setSaving] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (saving) return;
+    setShippingFee(String(settings.shippingFeeEgp));
+    setFreeThreshold(String(settings.freeShippingThresholdEgp));
+    setVodafone(settings.vodafoneCashNumber);
+    setInstapay(settings.instapayNumber);
+    setNotice(settings.storeNoticeBanner ?? '');
+    setAndroidAppUrl(settings.androidAppUrl ?? '');
+    setCustomCategories(settings.customCategories);
+    setCategoryLabels(settings.categoryLabels);
+  }, [settings, saving]);
 
   const filterEntries = allStoreFilterEntries({
     ...settings,
@@ -987,22 +1304,50 @@ export const DeveloperSettingsTab: React.FC<{
       setAndroidUrlError('أدخل رابط تحميل صحيح يبدأ بـ https:// أو http://');
       return;
     }
+
+    const parsedShipping = Number(StoreConfig.normalizeDigits(shippingFee));
+    const parsedThreshold = Number(StoreConfig.normalizeDigits(freeThreshold));
+    if (!Number.isFinite(parsedShipping) || parsedShipping < 0 || parsedShipping > 5000) {
+      setSettingsError('رسوم الشحن يجب أن تكون بين 0 و 5000 ج.م');
+      return;
+    }
+    if (!Number.isFinite(parsedThreshold) || parsedThreshold < 0 || parsedThreshold > 500000) {
+      setSettingsError('حد الشحن المجاني يجب أن يكون بين 0 و 500000 ج.م');
+      return;
+    }
+    const cleanVodafone = vodafone.trim() || StoreConfig.VODAFONE_CASH_NUMBER;
+    if (cleanVodafone.length < 8 || cleanVodafone.length > 30) {
+      setSettingsError('رقم فودافون كاش يجب أن يكون بين 8 و 30 حرفاً/رقماً');
+      return;
+    }
+    const cleanInstapay = instapay.trim() || StoreConfig.INSTAPAY_NUMBER;
+    if (cleanInstapay.length < 4 || cleanInstapay.length > 50) {
+      setSettingsError('رقم أو عنوان إنستاباي يجب أن يكون بين 4 و 50 حرفاً');
+      return;
+    }
+
     setAndroidUrlError(null);
+    setSettingsError(null);
     setSaving(true);
-    await onSaveSettings({
-      shippingFeeEgp: Math.max(0, Number(StoreConfig.normalizeDigits(shippingFee)) || 0),
-      freeShippingThresholdEgp: Math.max(
-        0,
-        Number(StoreConfig.normalizeDigits(freeThreshold)) || 0
-      ),
-      vodafoneCashNumber: vodafone.trim() || StoreConfig.VODAFONE_CASH_NUMBER,
-      instapayNumber: instapay.trim() || StoreConfig.INSTAPAY_NUMBER,
-      storeNoticeBanner: notice.trim() || null,
-      androidAppUrl: normalizedAndroid,
-      customCategories,
-      categoryLabels
-    });
-    setSaving(false);
+    try {
+      await onSaveSettings({
+        shippingFeeEgp: Math.round(parsedShipping),
+        freeShippingThresholdEgp: Math.round(parsedThreshold),
+        vodafoneCashNumber: cleanVodafone,
+        instapayNumber: cleanInstapay,
+        storeNoticeBanner: notice.trim() || null,
+        androidAppUrl: normalizedAndroid,
+        customCategories,
+        categoryLabels,
+        disabledDefaultPromos: settings.disabledDefaultPromos ?? []
+      });
+    } catch (err) {
+      const msg = formatDevErrorAr(err);
+      setSettingsError(msg);
+      onNotifyError?.(msg);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -1245,11 +1590,17 @@ export const DeveloperSettingsTab: React.FC<{
         </div>
       </div>
 
+      {settingsError && (
+        <p className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs font-bold text-rose-400">
+          {settingsError}
+        </p>
+      )}
+
       <button
         type="button"
         disabled={saving}
         onClick={() => void handleSave()}
-        className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm cursor-pointer"
+        className="w-full flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm disabled:opacity-50 cursor-pointer"
       >
         <Save className="w-4 h-4" />
         {saving ? 'جاري الحفظ...' : 'حفظ جميع الإعدادات'}
