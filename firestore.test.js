@@ -983,3 +983,86 @@ test("Android user profile registration & cross-platform notifications: allows n
     })
   );
 });
+
+test("Unified Web & Android dual-write orders: same payload succeeds in both users/{uid}/orders/{id} and /orders/{id}, customer can cancel, admin can confirm", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = new Date(Date.now() - 5000);
+
+  const unifiedOrder = {
+    userId: ALICE_UID,
+    orderNumber: "4R-909111",
+    status: "awaiting_payment_review",
+    paymentMethod: "vodafone_cash",
+    itemsSummary: "شحن ببجي (660 UC) ×1",
+    itemsDetails: "شحن ببجي (660 UC) ×1",
+    itemsCount: 1,
+    subtotal: 480,
+    totalPrice: 480,
+    discount: 0,
+    discountAmount: 0,
+    shippingFee: 0,
+    totalAmount: 480,
+    finalPrice: 480,
+    hasPhysicalItems: false,
+    paymentVerified: false,
+    payerPhone: "01099887766",
+    transferredAmount: 480,
+    userEmail: "alice@example.com",
+    customerEmail: "alice@example.com",
+    orderType: "topup",
+    timestamp: ts,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("orders").doc("unified_ord_1").set(unifiedOrder)
+  );
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("unified_ord_1").set(unifiedOrder)
+  );
+
+  // Admin confirms payment on both docs
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("orders").doc("unified_ord_1").update({
+      status: "processing",
+      paymentVerified: true,
+      updatedAt: new Date(Date.now() - 1000),
+      timestamp: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("orders").doc("unified_ord_1").update({
+      status: "processing",
+      paymentVerified: true,
+      updatedAt: new Date(Date.now() - 1000),
+      timestamp: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Customer cancels a pending cash order on top-level /orders
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("unified_ord_cash").set({
+      ...unifiedOrder,
+      paymentMethod: "cash",
+      status: "pending",
+      payerPhone: null,
+      transferredAmount: null,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("unified_ord_cash").update({
+      status: "cancelled",
+      updatedAt: new Date(Date.now() - 500),
+      timestamp: new Date(Date.now() - 500),
+    })
+  );
+});
+

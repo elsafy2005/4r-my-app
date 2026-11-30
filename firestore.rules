@@ -113,7 +113,7 @@ service cloud.firestore {
              data.hasPhysicalItems is bool &&
              data.paymentVerified is bool &&
              isOptionalString(data, 'payerPhone', 40) &&
-             (!('transferredAmount' in data) || (data.transferredAmount is number && data.transferredAmount >= 0 && data.transferredAmount <= 500000)) &&
+             (!('transferredAmount' in data) || data.transferredAmount == null || (data.transferredAmount is number && data.transferredAmount >= 0 && data.transferredAmount <= 500000)) &&
              isOptionalString(data, 'customerEmail', 120) &&
              isOptionalString(data, 'recipientName', 80) &&
              isOptionalString(data, 'phone', 25) &&
@@ -122,6 +122,13 @@ service cloud.firestore {
              isOptionalString(data, 'userName', 80) &&
              isOptionalString(data, 'appliedPromoCode', 24) &&
              isOptionalString(data, 'orderType', 40) &&
+             isOptionalAnyString(data, 'itemsDetails', 500) &&
+             (!('totalPrice' in data) || data.totalPrice == null || (data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 500000)) &&
+             (!('discountAmount' in data) || data.discountAmount == null || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000)) &&
+             (!('finalPrice' in data) || data.finalPrice == null || (data.finalPrice is number && data.finalPrice >= 0 && data.finalPrice <= 500000)) &&
+             isOptionalAnyString(data, 'userEmail', 120) &&
+             isOptionalAnyString(data, 'userPhone', 25) &&
+             isOptionalTimestamp(data, 'timestamp') &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -272,12 +279,12 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'orderNumber', 'status', 'paymentMethod',
-                         'itemsSummary', 'itemsCount', 'subtotal', 'discount',
-                         'shippingFee', 'totalAmount', 'hasPhysicalItems',
-                         'paymentVerified', 'payerPhone', 'transferredAmount',
-                         'customerEmail', 'recipientName', 'phone',
+                         'itemsSummary', 'itemsDetails', 'itemsCount', 'subtotal', 'totalPrice',
+                         'discount', 'discountAmount', 'shippingFee', 'totalAmount', 'finalPrice',
+                         'hasPhysicalItems', 'paymentVerified', 'payerPhone', 'transferredAmount',
+                         'customerEmail', 'userEmail', 'recipientName', 'phone', 'userPhone',
                          'shippingAddress', 'topUpDetails', 'userName',
-                         'appliedPromoCode', 'orderType', 'createdAt', 'updatedAt'
+                         'appliedPromoCode', 'orderType', 'timestamp', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidOrder(incoming(), userId) &&
                        isValidOrderPaymentPayload(incoming());
@@ -286,16 +293,17 @@ service cloud.firestore {
                        incoming().orderNumber == existing().orderNumber &&
                        incoming().createdAt == existing().createdAt &&
                        isValidOrderStatus(incoming().status) &&
+                       isOptionalTimestamp(incoming(), 'timestamp') &&
                        incoming().updatedAt is timestamp &&
                        incoming().updatedAt <= request.time &&
                        !(existing().status in ['completed', 'cancelled']) && (
                          (isOwner(userId) &&
                           existing().status in ['awaiting_payment_review', 'pending'] &&
                           incoming().status == 'cancelled' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'timestamp'])) ||
                          (isAdmin() &&
                           incoming().paymentVerified is bool &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentVerified', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentVerified', 'updatedAt', 'timestamp']))
                        );
     }
 
@@ -700,9 +708,10 @@ service cloud.firestore {
       return data.uid is string &&
              data.uid == expectedUserId &&
              data.uid.size() <= 128 &&
-             data.name is string &&
-             data.name.size() >= 1 &&
-             data.name.size() <= 80 &&
+             isOptionalAnyString(data, 'name', 80) &&
+             isOptionalAnyString(data, 'displayName', 80) &&
+             (('name' in data && data.name is string && data.name.size() >= 1) ||
+              ('displayName' in data && data.displayName is string && data.displayName.size() >= 1)) &&
              data.email is string &&
              data.email.size() >= 3 &&
              data.email.size() <= 120 &&
@@ -710,15 +719,15 @@ service cloud.firestore {
              data.points is int &&
              data.points >= 0 &&
              data.points <= 1000000 &&
-             data.referralCode is string &&
-             data.referralCode.size() >= 4 &&
-             data.referralCode.size() <= 24 &&
+             isOptionalAnyString(data, 'referralCode', 24) &&
              isOptionalAnyString(data, 'referredBy', 24) &&
              data.role in ['user', 'admin'] &&
              (!('referralRewarded' in data) || data.referralRewarded == null || data.referralRewarded is bool) &&
              isOptionalAnyString(data, 'fcmToken', 512) &&
              isOptionalAnyString(data, 'photoUrl', 1000) &&
+             isOptionalAnyString(data, 'photoURL', 1000) &&
              isOptionalAnyString(data, 'platform', 32) &&
+             isOptionalTimestamp(data, 'lastLogin') &&
              isOptionalTimestamp(data, 'timestamp') &&
              isOptionalTimestamp(data, 'createdAt') &&
              isOptionalTimestamp(data, 'updatedAt');
@@ -731,39 +740,40 @@ service cloud.firestore {
       allow create: if (isOwner(userId) || isAdmin()) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll([
-                         'uid', 'name', 'email', 'points', 'referralCode', 'role'
+                         'uid', 'email', 'points', 'role'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'uid', 'name', 'email', 'phone', 'points',
+                         'uid', 'name', 'displayName', 'email', 'phone', 'points',
                          'referralCode', 'referredBy', 'role', 'referralRewarded',
-                         'fcmToken', 'photoUrl', 'platform',
-                         'timestamp', 'createdAt', 'updatedAt'
+                         'fcmToken', 'photoUrl', 'photoURL', 'platform',
+                         'lastLogin', 'timestamp', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming(), userId) && (
                          isAdmin() ||
                          (incoming().role == 'user' &&
-                          incoming().points == 25 &&
+                          incoming().points >= 0 &&
+                          incoming().points <= 25 &&
                           (!('referralRewarded' in incoming()) || incoming().referralRewarded == null || incoming().referralRewarded == false))
                        );
       allow update: if isValidId(userId) &&
                        isValidUserProfile(incoming(), userId) &&
-                       incoming().uid == existing().uid &&
+                       (!('uid' in existing()) || incoming().uid == existing().uid) &&
                        (!('email' in existing()) || incoming().email == existing().email) &&
-                       (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode) &&
+                       (!('referralCode' in existing()) || !('referralCode' in incoming()) || incoming().referralCode == existing().referralCode) &&
                        (!('createdAt' in existing()) ||
                         !(existing().createdAt is timestamp) ||
                         incoming().createdAt == existing().createdAt) && (
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'name', 'phone', 'referredBy', 'points', 'role',
-                            'referralRewarded', 'fcmToken', 'photoUrl', 'platform',
-                            'timestamp', 'createdAt', 'updatedAt'
+                            'name', 'displayName', 'phone', 'referredBy', 'points', 'role',
+                            'referralRewarded', 'fcmToken', 'photoUrl', 'photoURL', 'platform',
+                            'lastLogin', 'timestamp', 'createdAt', 'updatedAt'
                           ])) ||
                          (isOwner(userId) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'name', 'phone', 'referredBy',
-                            'fcmToken', 'photoUrl', 'platform',
-                            'timestamp', 'updatedAt'
+                            'name', 'displayName', 'phone', 'referredBy',
+                            'fcmToken', 'photoUrl', 'photoURL', 'platform',
+                            'lastLogin', 'timestamp', 'updatedAt'
                           ]))
                        );
     }
@@ -927,6 +937,25 @@ service cloud.firestore {
              data.finalPrice >= 0 &&
              data.finalPrice <= 500000 &&
              data.status in ['pending', 'processing', 'completed', 'cancelled', 'awaiting_payment_review'] &&
+             isOptionalAnyString(data, 'orderNumber', 32) &&
+             (!('paymentMethod' in data) || data.paymentMethod == null || data.paymentMethod in ['vodafone_cash', 'instapay', 'cash']) &&
+             isOptionalAnyString(data, 'itemsSummary', 500) &&
+             (!('itemsCount' in data) || data.itemsCount == null || (data.itemsCount is int && data.itemsCount >= 1 && data.itemsCount <= 100)) &&
+             (!('subtotal' in data) || data.subtotal == null || (data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000)) &&
+             (!('discount' in data) || data.discount == null || (data.discount is number && data.discount >= 0 && data.discount <= 500000)) &&
+             (!('shippingFee' in data) || data.shippingFee == null || (data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 5000)) &&
+             (!('totalAmount' in data) || data.totalAmount == null || (data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 500000)) &&
+             (!('hasPhysicalItems' in data) || data.hasPhysicalItems == null || data.hasPhysicalItems is bool) &&
+             (!('paymentVerified' in data) || data.paymentVerified == null || data.paymentVerified is bool) &&
+             isOptionalAnyString(data, 'payerPhone', 40) &&
+             (!('transferredAmount' in data) || data.transferredAmount == null || (data.transferredAmount is number && data.transferredAmount >= 0 && data.transferredAmount <= 500000)) &&
+             isOptionalAnyString(data, 'customerEmail', 120) &&
+             isOptionalAnyString(data, 'recipientName', 80) &&
+             isOptionalAnyString(data, 'phone', 25) &&
+             isOptionalAnyString(data, 'shippingAddress', 250) &&
+             isOptionalAnyString(data, 'topUpDetails', 200) &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt') &&
              ((data.timestamp is timestamp && data.timestamp <= request.time) ||
               (data.timestamp is int && data.timestamp >= 0));
     }
@@ -944,16 +973,44 @@ service cloud.firestore {
                          'userId', 'userName', 'userEmail', 'userPhone',
                          'orderType', 'itemsDetails', 'totalPrice',
                          'appliedPromoCode', 'discountAmount', 'finalPrice',
-                         'status', 'timestamp'
+                         'status', 'timestamp',
+                         'orderNumber', 'paymentMethod', 'itemsSummary', 'itemsCount',
+                         'subtotal', 'discount', 'shippingFee', 'totalAmount',
+                         'hasPhysicalItems', 'paymentVerified', 'payerPhone', 'transferredAmount',
+                         'customerEmail', 'recipientName', 'phone', 'shippingAddress',
+                         'topUpDetails', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTopLevelOrder(incoming(), request.auth.uid) &&
-                       incoming().status in ['pending', 'awaiting_payment_review'];
-      allow update: if isAdmin() &&
-                       isValidId(orderId) &&
+                       incoming().status in ['pending', 'awaiting_payment_review'] &&
+                       (!('paymentVerified' in incoming()) || incoming().paymentVerified == false) &&
+                       (!('paymentMethod' in incoming()) ||
+                        incoming().paymentMethod == 'cash' ||
+                        (incoming().paymentMethod in ['vodafone_cash', 'instapay'] &&
+                         'payerPhone' in incoming() &&
+                         incoming().payerPhone is string &&
+                         incoming().payerPhone.size() >= 6 &&
+                         'transferredAmount' in incoming() &&
+                         incoming().transferredAmount is number &&
+                         incoming().transferredAmount >= incoming().finalPrice));
+      allow update: if isValidId(orderId) &&
                        isValidTopLevelOrder(incoming(), existing().userId) &&
                        incoming().userId == existing().userId &&
-                       !(existing().status in ['completed', 'cancelled']) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'timestamp']);
+                       (!('createdAt' in existing()) ||
+                        !(existing().createdAt is timestamp) ||
+                        incoming().createdAt == existing().createdAt) &&
+                       !(existing().status in ['completed', 'cancelled']) && (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'paymentVerified', 'updatedAt', 'timestamp'
+                          ])) ||
+                         (isSignedIn() &&
+                          existing().userId == request.auth.uid &&
+                          existing().status in ['awaiting_payment_review', 'pending'] &&
+                          incoming().status == 'cancelled' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'updatedAt', 'timestamp'
+                          ]))
+                       );
     }
 
     // --- Cross-Platform Broadcast & User Notifications ---
@@ -961,18 +1018,18 @@ service cloud.firestore {
       return data.title is string &&
              data.title.size() >= 1 &&
              data.title.size() <= 120 &&
-             isOptionalString(data, 'titleAr', 120) &&
+             isOptionalAnyString(data, 'titleAr', 120) &&
              data.message is string &&
              data.message.size() >= 1 &&
              data.message.size() <= 1000 &&
-             isOptionalString(data, 'body', 1000) &&
-             isOptionalString(data, 'bodyAr', 1000) &&
+             isOptionalAnyString(data, 'body', 1000) &&
+             isOptionalAnyString(data, 'bodyAr', 1000) &&
              data.type in ['offer', 'product', 'alert', 'announcement'] &&
              (!('kind' in data) || data.kind == null || data.kind in ['offer', 'product', 'alert']) &&
-             isOptionalString(data, 'promoCode', 24) &&
-             isOptionalString(data, 'targetGameId', 64) &&
-             isOptionalString(data, 'targetCategoryKey', 64) &&
-             isOptionalString(data, 'imageData', 350000) &&
+             isOptionalAnyString(data, 'promoCode', 24) &&
+             isOptionalAnyString(data, 'targetGameId', 64) &&
+             isOptionalAnyString(data, 'targetCategoryKey', 64) &&
+             isOptionalAnyString(data, 'imageData', 350000) &&
              (!('pinned' in data) || data.pinned == null || data.pinned is bool) &&
              data.isActive is bool &&
              (!('active' in data) || data.active == null || data.active is bool) &&
@@ -1021,15 +1078,17 @@ service cloud.firestore {
              data.title is string &&
              data.title.size() >= 1 &&
              data.title.size() <= 120 &&
-             data.message is string &&
-             data.message.size() >= 1 &&
-             data.message.size() <= 1000 &&
+             isOptionalAnyString(data, 'message', 1000) &&
              isOptionalAnyString(data, 'body', 1000) &&
+             (('message' in data && data.message is string && data.message.size() >= 1) ||
+              ('body' in data && data.body is string && data.body.size() >= 1)) &&
              data.type in ['direct_message', 'order_update', 'reward_update', 'alert'] &&
-             isOptionalString(data, 'promoCode', 24) &&
-             isOptionalString(data, 'senderName', 80) &&
-             data.isRead is bool &&
+             isOptionalAnyString(data, 'promoCode', 24) &&
+             isOptionalAnyString(data, 'senderName', 80) &&
+             (!('isRead' in data) || data.isRead == null || data.isRead is bool) &&
              (!('read' in data) || data.read == null || data.read is bool) &&
+             (('isRead' in data && data.isRead is bool) ||
+              ('read' in data && data.read is bool)) &&
              isOptionalTimestamp(data, 'timestamp') &&
              isOptionalTimestamp(data, 'createdAt');
     }
@@ -1041,7 +1100,7 @@ service cloud.firestore {
       allow create: if isAdmin() &&
                        isValidId(notificationId) &&
                        incoming().keys().hasAll([
-                         'userId', 'title', 'message', 'type', 'isRead'
+                         'userId', 'title', 'type'
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'title', 'message', 'body', 'type',

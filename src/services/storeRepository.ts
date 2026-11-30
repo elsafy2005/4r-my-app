@@ -5,7 +5,6 @@ import {
   deleteDoc,
   deleteField,
   doc,
-  Firestore,
   getDoc,
   getDocs,
   onSnapshot,
@@ -24,7 +23,6 @@ import { StoreConfig } from '../config/storeConfig';
 import {
   auth,
   db,
-  defaultDb,
   handleFirestoreError,
   OperationType,
   PRIMARY_FIRESTORE_DB_ID
@@ -86,14 +84,7 @@ function extractErrorCodeOrMsg(err: unknown): string {
 }
 
 const syncState: AdminSyncStatus = {
-  primaryDbId: PRIMARY_FIRESTORE_DB_ID || '(default)',
-  bridgeActive: Boolean(defaultDb),
-  defaultDbReachable: defaultDb ? null : false,
-  defaultDbError: null,
-  primaryUsersCount: 0,
-  defaultUsersCount: 0,
-  primaryOrdersCount: 0,
-  defaultOrdersCount: 0,
+  databaseId: PRIMARY_FIRESTORE_DB_ID || '(default)',
   listenerErrors: {}
 };
 
@@ -111,11 +102,6 @@ function emitSyncDiagnostics() {
       // ignore subscriber failure
     }
   });
-}
-
-function updateSyncDiagnostics(patch: Partial<AdminSyncStatus>) {
-  Object.assign(syncState, patch);
-  emitSyncDiagnostics();
 }
 
 function setListenerError(key: string, err: unknown) {
@@ -137,20 +123,6 @@ function reportListenerError(err: unknown, op: OperationType, path: string): voi
   const msg = extractErrorCodeOrMsg(err);
   console.error(`Firestore Listener Error [${op}] ${path}:`, msg);
   setListenerError(path, err);
-}
-
-async function mirrorToDefaultDb(label: string, fn: (target: Firestore) => Promise<void>): Promise<void> {
-  if (!defaultDb) return;
-  try {
-    await fn(defaultDb);
-    updateSyncDiagnostics({ defaultDbReachable: true, defaultDbError: null });
-  } catch (err) {
-    const msg = extractErrorCodeOrMsg(err);
-    console.warn(`Android (default) mirror skipped for ${label}:`, msg);
-    if (isPermissionDeniedError(err)) {
-      updateSyncDiagnostics({ defaultDbReachable: false, defaultDbError: msg });
-    }
-  }
 }
 
 function asTimestampOrNull(val: unknown): Timestamp | null {
@@ -356,18 +328,11 @@ export const storeRepository = {
   observeStoreAnnouncements(onData: (items: StoreAnnouncement[]) => void): Unsubscribe {
     const storeAnnMap = new Map<string, StoreAnnouncement>();
     const publicNotifMap = new Map<string, StoreAnnouncement>();
-    const defaultAnnMap = new Map<string, StoreAnnouncement>();
-    const defaultNotifMap = new Map<string, StoreAnnouncement>();
 
     const emitMerged = () => {
       const merged = new Map<string, StoreAnnouncement>();
-      defaultNotifMap.forEach((v, k) => merged.set(k, v));
-      defaultAnnMap.forEach((v, k) => merged.set(k, v));
       publicNotifMap.forEach((v, k) => merged.set(k, v));
-      storeAnnMap.forEach((v, k) => {
-        const hadDefault = defaultAnnMap.has(k) || defaultNotifMap.has(k);
-        merged.set(k, { ...v, sourceDb: hadDefault ? 'both' : 'primary' });
-      });
+      storeAnnMap.forEach((v, k) => merged.set(k, v));
 
       const list = Array.from(merged.values()).sort((a, b) => {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -385,7 +350,7 @@ export const storeRepository = {
         clearListenerError('store_announcements');
         storeAnnMap.clear();
         snap.docs.forEach((docSnap) => {
-          storeAnnMap.set(docSnap.id, mapAnnouncementDoc(docSnap.id, docSnap.data(), 'primary'));
+          storeAnnMap.set(docSnap.id, mapAnnouncementDoc(docSnap.id, docSnap.data()));
         });
         emitMerged();
       },
@@ -398,48 +363,17 @@ export const storeRepository = {
         clearListenerError('notifications');
         publicNotifMap.clear();
         snap.docs.forEach((docSnap) => {
-          publicNotifMap.set(docSnap.id, mapPublicNotifToAnnouncement(docSnap.id, docSnap.data(), 'primary'));
+          publicNotifMap.set(docSnap.id, mapPublicNotifToAnnouncement(docSnap.id, docSnap.data()));
         });
         emitMerged();
       },
       (err) => reportListenerError(err, OperationType.LIST, 'notifications')
     );
 
-    const unsubs: Unsubscribe[] = [u1, u2];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, 'store_announcements'),
-          (snap) => {
-            defaultAnnMap.clear();
-            snap.docs.forEach((docSnap) => {
-              defaultAnnMap.set(docSnap.id, mapAnnouncementDoc(docSnap.id, docSnap.data(), 'default'));
-            });
-            emitMerged();
-          },
-          () => {
-            // non-blocking secondary bridge
-          }
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, 'notifications'),
-          (snap) => {
-            defaultNotifMap.clear();
-            snap.docs.forEach((docSnap) => {
-              defaultNotifMap.set(docSnap.id, mapPublicNotifToAnnouncement(docSnap.id, docSnap.data(), 'default'));
-            });
-            emitMerged();
-          },
-          () => {
-            // non-blocking secondary bridge
-          }
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      u1();
+      u2();
+    };
   },
 
   // --- User-Scoped Listeners ---
@@ -475,18 +409,22 @@ export const storeRepository = {
   },
 
   observeOrders(uid: string, onData: (orders: StoreOrder[]) => void): Unsubscribe {
-    const path = `users/${uid}/orders`;
-    const primaryUserMap = new Map<string, StoreOrder>();
-    const defaultUserMap = new Map<string, StoreOrder>();
+    const userOrdersPath = `users/${uid}/orders`;
+    const topOrdersPath = `orders(userId==${uid})`;
+    const userOrdersMap = new Map<string, StoreOrder>();
+    const topOrdersMap = new Map<string, StoreOrder>();
 
     const emitMerged = () => {
       const merged = new Map<string, StoreOrder>();
-      defaultUserMap.forEach((v, k) => merged.set(k, v));
-      primaryUserMap.forEach((v, k) => {
-        merged.set(k, { ...v, sourceDb: defaultUserMap.has(k) ? 'both' : 'primary' });
+      topOrdersMap.forEach((v, k) => merged.set(k, v));
+      userOrdersMap.forEach((v, k) => {
+        const top = merged.get(k);
+        merged.set(k, top ? { ...top, ...v, isTopLevelOrder: false } : v);
       });
       const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(b.createdAt ?? b.updatedAt) - toTimestampMillis(a.createdAt ?? a.updatedAt)
+        (a, b) =>
+          toTimestampMillis(b.createdAt ?? b.timestamp ?? b.updatedAt) -
+          toTimestampMillis(a.createdAt ?? a.timestamp ?? a.updatedAt)
       );
       onData(list);
     };
@@ -494,89 +432,45 @@ export const storeRepository = {
     const u1 = onSnapshot(
       collection(db, 'users', uid, 'orders'),
       (snap) => {
-        clearListenerError(path);
-        primaryUserMap.clear();
+        clearListenerError(userOrdersPath);
+        userOrdersMap.clear();
         snap.docs.forEach((docSnap) => {
-          primaryUserMap.set(docSnap.id, mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path, 'primary'));
+          userOrdersMap.set(docSnap.id, mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path));
         });
         emitMerged();
       },
-      (err) => reportListenerError(err, OperationType.LIST, path)
+      (err) => reportListenerError(err, OperationType.LIST, userOrdersPath)
     );
 
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, 'users', uid, 'orders'),
-          (snap) => {
-            defaultUserMap.clear();
-            snap.docs.forEach((docSnap) => {
-              defaultUserMap.set(docSnap.id, mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path, 'default'));
-            });
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(defaultDb, 'orders'), where('userId', '==', uid)),
-          (snap) => {
-            snap.docs.forEach((docSnap) => {
-              defaultUserMap.set(
-                `top_${docSnap.id}`,
-                mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path, 'default')
-              );
-            });
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-    }
+    const u2 = onSnapshot(
+      query(collection(db, 'orders'), where('userId', '==', uid)),
+      (snap) => {
+        clearListenerError(topOrdersPath);
+        topOrdersMap.clear();
+        snap.docs.forEach((docSnap) => {
+          topOrdersMap.set(docSnap.id, mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path));
+        });
+        emitMerged();
+      },
+      (err) => reportListenerError(err, OperationType.LIST, topOrdersPath)
+    );
 
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      u1();
+      u2();
+    };
   },
 
   observeUserProfile(uid: string, onData: (profile: UserProfile | null) => void): Unsubscribe {
     const path = `users/${uid}`;
-    let primaryProfile: UserProfile | null = null;
-    let defaultProfile: UserProfile | null = null;
-
-    const emit = () => {
-      if (primaryProfile && defaultProfile) {
-        onData({ ...primaryProfile, sourceDb: 'both' });
-      } else {
-        onData(primaryProfile ?? defaultProfile);
-      }
-    };
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       doc(db, 'users', uid),
       (snap) => {
         clearListenerError(path);
-        primaryProfile = snap.exists() ? mapUserProfileDoc(snap.id, snap.data(), 'primary') : null;
-        emit();
+        onData(snap.exists() ? mapUserProfileDoc(snap.id, snap.data()) : null);
       },
       (err) => reportListenerError(err, OperationType.GET, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          doc(defaultDb, 'users', uid),
-          (snap) => {
-            defaultProfile = snap.exists() ? mapUserProfileDoc(snap.id, snap.data(), 'default') : null;
-            emit();
-          },
-          () => {}
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeUserNotifications(
@@ -584,52 +478,21 @@ export const storeRepository = {
     onData: (items: UserDirectNotification[]) => void
   ): Unsubscribe {
     const path = `users/${uid}/notifications`;
-    const primaryMap = new Map<string, UserDirectNotification>();
-    const defaultMap = new Map<string, UserDirectNotification>();
-
-    const emitMerged = () => {
-      const merged = new Map<string, UserDirectNotification>();
-      defaultMap.forEach((v, k) => merged.set(k, v));
-      primaryMap.forEach((v, k) => {
-        merged.set(k, { ...v, sourceDb: defaultMap.has(k) ? 'both' : 'primary' });
-      });
-      const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(b.timestamp ?? b.createdAt) - toTimestampMillis(a.timestamp ?? a.createdAt)
-      );
-      onData(list);
-    };
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       collection(db, 'users', uid, 'notifications'),
       (snap) => {
         clearListenerError(path);
-        primaryMap.clear();
-        snap.docs.forEach((docSnap) => {
-          primaryMap.set(docSnap.id, mapUserNotificationDoc(docSnap.id, uid, docSnap.data(), 'primary'));
-        });
-        emitMerged();
+        const list = snap.docs
+          .map((docSnap) => mapUserNotificationDoc(docSnap.id, uid, docSnap.data()))
+          .sort(
+            (a, b) =>
+              toTimestampMillis(b.timestamp ?? b.createdAt) -
+              toTimestampMillis(a.timestamp ?? a.createdAt)
+          );
+        onData(list);
       },
       (err) => reportListenerError(err, OperationType.LIST, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, 'users', uid, 'notifications'),
-          (snap) => {
-            defaultMap.clear();
-            snap.docs.forEach((docSnap) => {
-              defaultMap.set(docSnap.id, mapUserNotificationDoc(docSnap.id, uid, docSnap.data(), 'default'));
-            });
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeUserRedemptionRequests(
@@ -643,7 +506,7 @@ export const storeRepository = {
       (snap) => {
         clearListenerError(path);
         const list = snap.docs
-          .map((docSnap) => mapRedemptionDoc(docSnap.id, docSnap.data(), 'primary'))
+          .map((docSnap) => mapRedemptionDoc(docSnap.id, docSnap.data()))
           .sort((a, b) => toTimestampMillis(b.timestamp) - toTimestampMillis(a.timestamp));
         onData(list);
       },
@@ -698,52 +561,21 @@ export const storeRepository = {
 
   observeTickets(uid: string, onData: (tickets: SupportTicket[]) => void): Unsubscribe {
     const path = `users/${uid}/tickets`;
-    const primaryMap = new Map<string, SupportTicket>();
-    const defaultMap = new Map<string, SupportTicket>();
-
-    const emitMerged = () => {
-      const merged = new Map<string, SupportTicket>();
-      defaultMap.forEach((v, k) => merged.set(k, v));
-      primaryMap.forEach((v, k) => {
-        merged.set(k, { ...v, sourceDb: defaultMap.has(k) ? 'both' : 'primary' });
-      });
-      const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(b.updatedAt ?? b.createdAt) - toTimestampMillis(a.updatedAt ?? a.createdAt)
-      );
-      onData(list);
-    };
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       collection(db, 'users', uid, 'tickets'),
       (snap) => {
         clearListenerError(path);
-        primaryMap.clear();
-        snap.docs.forEach((docSnap) => {
-          primaryMap.set(docSnap.id, mapTicketDoc(docSnap.id, docSnap.data(), 'primary'));
-        });
-        emitMerged();
+        const list = snap.docs
+          .map((docSnap) => mapTicketDoc(docSnap.id, docSnap.data()))
+          .sort(
+            (a, b) =>
+              toTimestampMillis(b.updatedAt ?? b.createdAt) -
+              toTimestampMillis(a.updatedAt ?? a.createdAt)
+          );
+        onData(list);
       },
       (err) => reportListenerError(err, OperationType.LIST, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, 'users', uid, 'tickets'),
-          (snap) => {
-            defaultMap.clear();
-            snap.docs.forEach((docSnap) => {
-              defaultMap.set(docSnap.id, mapTicketDoc(docSnap.id, docSnap.data(), 'default'));
-            });
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeTicketMessages(
@@ -752,60 +584,28 @@ export const storeRepository = {
     onData: (messages: TicketMessage[]) => void
   ): Unsubscribe {
     const path = `users/${customerUid}/tickets/${ticketId}/messages`;
-    const primaryMap = new Map<string, TicketMessage>();
-    const defaultMap = new Map<string, TicketMessage>();
-
-    const emitMerged = () => {
-      const merged = new Map<string, TicketMessage>();
-      defaultMap.forEach((v, k) => merged.set(k, v));
-      primaryMap.forEach((v, k) => merged.set(k, v));
-      const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(a.createdAt) - toTimestampMillis(b.createdAt)
-      );
-      onData(list);
-    };
-
-    const mapMsgs = (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) =>
-      snap.docs.map((docSnap) => {
-        const d = docSnap.data();
-        return {
-          id: docSnap.id,
-          ticketId: String(d.ticketId ?? ticketId),
-          senderId: String(d.senderId ?? ''),
-          senderRole: String(d.senderRole ?? TicketSenderRole.CUSTOMER),
-          senderName: String(d.senderName ?? ''),
-          body: String(d.body ?? ''),
-          createdAt: d.createdAt as Timestamp | undefined
-        };
-      });
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       collection(db, 'users', customerUid, 'tickets', ticketId, 'messages'),
       (snap) => {
         clearListenerError(path);
-        primaryMap.clear();
-        mapMsgs(snap).forEach((m) => primaryMap.set(m.id, m));
-        emitMerged();
+        const list: TicketMessage[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              ticketId: String(d.ticketId ?? ticketId),
+              senderId: String(d.senderId ?? ''),
+              senderRole: String(d.senderRole ?? TicketSenderRole.CUSTOMER),
+              senderName: String(d.senderName ?? ''),
+              body: String(d.body ?? ''),
+              createdAt: d.createdAt as Timestamp | undefined
+            };
+          })
+          .sort((a, b) => toTimestampMillis(a.createdAt) - toTimestampMillis(b.createdAt));
+        onData(list);
       },
       (err) => reportListenerError(err, OperationType.LIST, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, 'users', customerUid, 'tickets', ticketId, 'messages'),
-          (snap) => {
-            defaultMap.clear();
-            mapMsgs(snap).forEach((m) => defaultMap.set(m.id, m));
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeWarrantyRequests(
@@ -851,248 +651,94 @@ export const storeRepository = {
 
   observeAllOrdersForAdmin(onData: (orders: StoreOrder[]) => void): Unsubscribe {
     const path = 'collectionGroup:orders';
-    const primaryMap = new Map<string, StoreOrder>();
-    const defaultGroupMap = new Map<string, StoreOrder>();
-    const defaultTopMap = new Map<string, StoreOrder>();
-
-    const emitMerged = () => {
-      const defaultMerged = new Map<string, StoreOrder>();
-      defaultGroupMap.forEach((v, k) => defaultMerged.set(k, v));
-      defaultTopMap.forEach((v, k) => defaultMerged.set(k, v));
-
-      const merged = new Map<string, StoreOrder>();
-      defaultMerged.forEach((v, k) => merged.set(k, v));
-      primaryMap.forEach((v, k) => {
-        merged.set(k, { ...v, sourceDb: defaultMerged.has(k) ? 'both' : 'primary' });
-      });
-
-      const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(b.createdAt ?? b.updatedAt) - toTimestampMillis(a.createdAt ?? a.updatedAt)
-      );
-      updateSyncDiagnostics({
-        primaryOrdersCount: primaryMap.size,
-        defaultOrdersCount: defaultMerged.size
-      });
-      onData(list);
-    };
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       collectionGroup(db, 'orders'),
       (snap) => {
         clearListenerError(path);
-        primaryMap.clear();
-        snap.docs.forEach((docSnap) => {
-          const order = mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path, 'primary');
-          const key = `${order.isTopLevelOrder ? 'top' : order.userId}_${order.id}`;
-          primaryMap.set(key, order);
+        const deduped = new Map<string, StoreOrder>();
+        // Sort user subcollection docs after top-level docs so synced pairs keep full web+android details
+        const sortedDocs = [...snap.docs].sort((a, b) => {
+          const aSub = a.ref.path.includes('/users/') ? 1 : 0;
+          const bSub = b.ref.path.includes('/users/') ? 1 : 0;
+          return aSub - bSub;
         });
-        emitMerged();
+        sortedDocs.forEach((docSnap) => {
+          const order = mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path);
+          const existing = deduped.get(order.id);
+          if (existing) {
+            deduped.set(order.id, {
+              ...existing,
+              ...order,
+              isTopLevelOrder: existing.isTopLevelOrder && order.isTopLevelOrder
+            });
+          } else {
+            deduped.set(order.id, order);
+          }
+        });
+        const list = Array.from(deduped.values()).sort(
+          (a, b) =>
+            toTimestampMillis(b.createdAt ?? b.timestamp ?? b.updatedAt) -
+            toTimestampMillis(a.createdAt ?? a.timestamp ?? a.updatedAt)
+        );
+        onData(list);
       },
       (err) => reportListenerError(err, OperationType.LIST, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collectionGroup(defaultDb, 'orders'),
-          (snap) => {
-            updateSyncDiagnostics({ defaultDbReachable: true, defaultDbError: null });
-            defaultGroupMap.clear();
-            snap.docs.forEach((docSnap) => {
-              const order = mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path, 'default');
-              const key = `${order.isTopLevelOrder ? 'top' : order.userId}_${order.id}`;
-              defaultGroupMap.set(key, order);
-            });
-            emitMerged();
-          },
-          (err) => {
-            updateSyncDiagnostics({ defaultDbReachable: false, defaultDbError: extractErrorCodeOrMsg(err) });
-          }
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, 'orders'),
-          (snap) => {
-            updateSyncDiagnostics({ defaultDbReachable: true, defaultDbError: null });
-            defaultTopMap.clear();
-            snap.docs.forEach((docSnap) => {
-              const order = mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path, 'default');
-              defaultTopMap.set(`top_${order.id}`, order);
-            });
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeAllUsersAdmin(onData: (users: UserProfile[]) => void): Unsubscribe {
     const path = 'users';
-    const primaryMap = new Map<string, UserProfile>();
-    const defaultMap = new Map<string, UserProfile>();
-
-    const emitMerged = () => {
-      const merged = new Map<string, UserProfile>();
-      defaultMap.forEach((v, k) => merged.set(k, v));
-      primaryMap.forEach((v, k) => {
-        merged.set(k, { ...v, sourceDb: defaultMap.has(k) ? 'both' : 'primary' });
-      });
-
-      const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(b.createdAt ?? b.updatedAt) - toTimestampMillis(a.createdAt ?? a.updatedAt)
-      );
-      updateSyncDiagnostics({
-        primaryUsersCount: primaryMap.size,
-        defaultUsersCount: defaultMap.size
-      });
-      onData(list);
-    };
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       collection(db, path),
       (snap) => {
         clearListenerError(path);
-        primaryMap.clear();
-        snap.docs.forEach((docSnap) => {
-          const u = mapUserProfileDoc(docSnap.id, docSnap.data(), 'primary');
-          primaryMap.set(u.uid || docSnap.id, u);
-        });
-        emitMerged();
+        const list = snap.docs
+          .map((docSnap) => mapUserProfileDoc(docSnap.id, docSnap.data()))
+          .sort(
+            (a, b) =>
+              toTimestampMillis(b.createdAt ?? b.timestamp ?? b.updatedAt) -
+              toTimestampMillis(a.createdAt ?? a.timestamp ?? a.updatedAt)
+          );
+        onData(list);
       },
       (err) => reportListenerError(err, OperationType.LIST, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, path),
-          (snap) => {
-            updateSyncDiagnostics({ defaultDbReachable: true, defaultDbError: null });
-            defaultMap.clear();
-            snap.docs.forEach((docSnap) => {
-              const u = mapUserProfileDoc(docSnap.id, docSnap.data(), 'default');
-              defaultMap.set(u.uid || docSnap.id, u);
-            });
-            emitMerged();
-          },
-          (err) => {
-            updateSyncDiagnostics({ defaultDbReachable: false, defaultDbError: extractErrorCodeOrMsg(err) });
-          }
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeAllRedemptionRequestsAdmin(
     onData: (requests: RedemptionRequest[]) => void
   ): Unsubscribe {
     const path = 'redemption_requests';
-    const primaryMap = new Map<string, RedemptionRequest>();
-    const defaultMap = new Map<string, RedemptionRequest>();
-
-    const emitMerged = () => {
-      const merged = new Map<string, RedemptionRequest>();
-      defaultMap.forEach((v, k) => merged.set(k, v));
-      primaryMap.forEach((v, k) => {
-        merged.set(k, { ...v, sourceDb: defaultMap.has(k) ? 'both' : 'primary' });
-      });
-      const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(b.timestamp) - toTimestampMillis(a.timestamp)
-      );
-      onData(list);
-    };
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       collection(db, path),
       (snap) => {
         clearListenerError(path);
-        primaryMap.clear();
-        snap.docs.forEach((docSnap) => {
-          primaryMap.set(docSnap.id, mapRedemptionDoc(docSnap.id, docSnap.data(), 'primary'));
-        });
-        emitMerged();
+        const list = snap.docs
+          .map((docSnap) => mapRedemptionDoc(docSnap.id, docSnap.data()))
+          .sort((a, b) => toTimestampMillis(b.timestamp) - toTimestampMillis(a.timestamp));
+        onData(list);
       },
       (err) => reportListenerError(err, OperationType.LIST, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collection(defaultDb, path),
-          (snap) => {
-            defaultMap.clear();
-            snap.docs.forEach((docSnap) => {
-              defaultMap.set(docSnap.id, mapRedemptionDoc(docSnap.id, docSnap.data(), 'default'));
-            });
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeAllTicketsForAdmin(onData: (tickets: SupportTicket[]) => void): Unsubscribe {
     const path = 'collectionGroup:tickets';
-    const primaryMap = new Map<string, SupportTicket>();
-    const defaultMap = new Map<string, SupportTicket>();
-
-    const emitMerged = () => {
-      const merged = new Map<string, SupportTicket>();
-      defaultMap.forEach((v, k) => merged.set(k, v));
-      primaryMap.forEach((v, k) => {
-        merged.set(k, { ...v, sourceDb: defaultMap.has(k) ? 'both' : 'primary' });
-      });
-      const list = Array.from(merged.values()).sort(
-        (a, b) => toTimestampMillis(b.updatedAt ?? b.createdAt) - toTimestampMillis(a.updatedAt ?? a.createdAt)
-      );
-      onData(list);
-    };
-
-    const u1 = onSnapshot(
+    return onSnapshot(
       collectionGroup(db, 'tickets'),
       (snap) => {
         clearListenerError(path);
-        primaryMap.clear();
-        snap.docs.forEach((docSnap) => {
-          const t = mapTicketDoc(docSnap.id, docSnap.data(), 'primary');
-          primaryMap.set(`${t.userId}_${t.id}`, t);
-        });
-        emitMerged();
+        const list = snap.docs
+          .map((docSnap) => mapTicketDoc(docSnap.id, docSnap.data()))
+          .sort(
+            (a, b) =>
+              toTimestampMillis(b.updatedAt ?? b.createdAt) -
+              toTimestampMillis(a.updatedAt ?? a.createdAt)
+          );
+        onData(list);
       },
       (err) => reportListenerError(err, OperationType.LIST, path)
     );
-
-    const unsubs: Unsubscribe[] = [u1];
-    if (defaultDb) {
-      unsubs.push(
-        onSnapshot(
-          collectionGroup(defaultDb, 'tickets'),
-          (snap) => {
-            defaultMap.clear();
-            snap.docs.forEach((docSnap) => {
-              const t = mapTicketDoc(docSnap.id, docSnap.data(), 'default');
-              defaultMap.set(`${t.userId}_${t.id}`, t);
-            });
-            emitMerged();
-          },
-          () => {}
-        )
-      );
-    }
-
-    return () => unsubs.forEach((u) => u());
   },
 
   observeAllWarrantyRequestsForAdmin(
@@ -1300,7 +946,7 @@ export const storeRepository = {
           user.displayName?.trim() ||
           (user.email ? user.email.split('@')[0] : '') ||
           'عميل 4R ONLINE';
-        await setDoc(userRef, {
+        const profilePayload: Record<string, unknown> = {
           uid: user.uid,
           name: fallbackName.slice(0, 80),
           email: (user.email || 'user@4ronline.app').slice(0, 120),
@@ -1309,9 +955,14 @@ export const storeRepository = {
           referralCode: generateReferralCode(user.uid),
           role: isAdmin ? 'admin' : 'user',
           referralRewarded: false,
+          platform: 'web',
+          timestamp: serverTimestamp(),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
-        });
+        };
+        const optPhoto = nonEmptyOrUndefined(user.photoURL, 1000);
+        if (optPhoto) profilePayload.photoUrl = optPhoto;
+        await setDoc(userRef, profilePayload);
       } else if (isAdmin && snap.data().role !== 'admin') {
         await updateDoc(userRef, {
           role: 'admin',
@@ -1434,21 +1085,30 @@ export const storeRepository = {
 
     const isCash = paymentMethod === PaymentMethod.CASH;
     const initialStatus = isCash ? OrderStatus.PENDING : OrderStatus.AWAITING_PAYMENT_REVIEW;
+    const safeSummary = (itemsSummary || 'طلب من متجر 4R ONLINE').slice(0, 500);
+    const safeEmail = nonEmptyOrUndefined(customerEmail, 120) || 'user@4ronline.app';
 
     const orderPayload: Record<string, unknown> = {
       userId: uid,
       orderNumber,
       status: initialStatus,
       paymentMethod,
-      itemsSummary: itemsSummary || 'طلب من متجر 4R ONLINE',
+      itemsSummary: safeSummary,
+      itemsDetails: safeSummary,
       itemsCount: Math.max(1, itemsCount),
       subtotal,
+      totalPrice: subtotal,
       discount,
+      discountAmount: discount,
       shippingFee,
       totalAmount,
+      finalPrice: totalAmount,
       hasPhysicalItems,
       paymentVerified: false,
+      userEmail: safeEmail,
+      customerEmail: safeEmail,
       orderType,
+      timestamp: serverTimestamp(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
@@ -1458,14 +1118,15 @@ export const storeRepository = {
     if (!isCash && typeof transferredAmount === 'number') {
       orderPayload.transferredAmount = transferredAmount;
     }
-    const optEmail = nonEmptyOrUndefined(customerEmail, 120);
-    if (optEmail) orderPayload.customerEmail = optEmail;
     const optUserName = nonEmptyOrUndefined(userName, 80);
     if (optUserName) orderPayload.userName = optUserName;
     const optRecipient = nonEmptyOrUndefined(recipientName, 80);
     if (optRecipient) orderPayload.recipientName = optRecipient;
     const optPhone = nonEmptyOrUndefined(phone, 25);
-    if (optPhone) orderPayload.phone = optPhone;
+    if (optPhone) {
+      orderPayload.phone = optPhone;
+      orderPayload.userPhone = optPhone;
+    }
     const optAddr = nonEmptyOrUndefined(shippingAddress, 250);
     if (optAddr) orderPayload.shippingAddress = optAddr;
     const optTopUp = nonEmptyOrUndefined(topUpDetailsRaw, 200);
@@ -1473,13 +1134,14 @@ export const storeRepository = {
     const optPromo = nonEmptyOrUndefined(appliedPromoCode, 24);
     if (optPromo) orderPayload.appliedPromoCode = optPromo;
 
-    const orderColRef = collection(db, 'users', uid, 'orders');
-    const newOrderRef = doc(orderColRef);
-    const path = `users/${uid}/orders/${newOrderRef.id}`;
+    const topOrderRef = doc(collection(db, 'orders'));
+    const userOrderRef = doc(db, 'users', uid, 'orders', topOrderRef.id);
+    const path = `orders/${topOrderRef.id}`;
 
     try {
       const batch = writeBatch(db);
-      batch.set(newOrderRef, orderPayload);
+      batch.set(userOrderRef, orderPayload);
+      batch.set(topOrderRef, orderPayload);
       cartItems.forEach((item) => {
         if (item.id && !item.id.startsWith('guest_')) {
           batch.delete(doc(db, 'users', uid, 'cart_items', item.id));
@@ -1495,10 +1157,30 @@ export const storeRepository = {
   async cancelOrderByCustomer(uid: string, orderId: string): Promise<void> {
     const path = `users/${uid}/orders/${orderId}`;
     try {
-      await updateDoc(doc(db, 'users', uid, 'orders', orderId), {
-        status: OrderStatus.CANCELLED,
-        updatedAt: serverTimestamp()
-      });
+      const userRef = doc(db, 'users', uid, 'orders', orderId);
+      const topRef = doc(db, 'orders', orderId);
+      const [userSnap, topSnap] = await Promise.all([getDoc(userRef), getDoc(topRef)]);
+      const batch = writeBatch(db);
+      let touched = false;
+      if (userSnap.exists()) {
+        batch.update(userRef, {
+          status: OrderStatus.CANCELLED,
+          updatedAt: serverTimestamp(),
+          timestamp: serverTimestamp()
+        });
+        touched = true;
+      }
+      if (topSnap.exists() && topSnap.data()?.userId === uid) {
+        batch.update(topRef, {
+          status: OrderStatus.CANCELLED,
+          updatedAt: serverTimestamp(),
+          timestamp: serverTimestamp()
+        });
+        touched = true;
+      }
+      if (touched) {
+        await batch.commit();
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
@@ -1622,17 +1304,19 @@ export const storeRepository = {
     const { customerUid, ticketId, senderUid, senderRole, senderName, body, ticketSubject } = params;
     const cleanBody = body.trim().slice(0, 1000);
     if (!cleanBody) return;
-    const cleanSenderName = (senderName.trim() || (senderRole === TicketSenderRole.ADMIN ? 'إدارة 4R ONLINE' : 'عميل 4R')).slice(0, 80);
+    const cleanSenderName = (
+      senderName.trim() || (senderRole === TicketSenderRole.ADMIN ? 'إدارة 4R ONLINE' : 'عميل 4R')
+    ).slice(0, 80);
     const isAdminSender = senderRole === TicketSenderRole.ADMIN;
     const msgId = doc(collection(db, 'users', customerUid, 'tickets', ticketId, 'messages')).id;
     const notifId = doc(collection(db, 'users', customerUid, 'notifications')).id;
+    const tRef = doc(db, 'users', customerUid, 'tickets', ticketId);
 
-    const applyToDb = async (targetDb: Firestore) => {
-      const tRef = doc(targetDb, 'users', customerUid, 'tickets', ticketId);
+    try {
       const tSnap = await getDoc(tRef);
-      if (!tSnap.exists()) return false;
-      const batch = writeBatch(targetDb);
-      batch.set(doc(targetDb, 'users', customerUid, 'tickets', ticketId, 'messages', msgId), {
+      if (!tSnap.exists()) return;
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', customerUid, 'tickets', ticketId, 'messages', msgId), {
         ticketId,
         senderId: senderUid,
         senderRole,
@@ -1648,7 +1332,7 @@ export const storeRepository = {
         updatedAt: serverTimestamp()
       });
       if (isAdminSender) {
-        batch.set(doc(targetDb, 'users', customerUid, 'notifications', notifId), {
+        batch.set(doc(db, 'users', customerUid, 'notifications', notifId), {
           userId: customerUid,
           title: (ticketSubject?.trim() ? `رد الإدارة: ${ticketSubject.trim()}` : 'رد جديد من إدارة 4R ONLINE').slice(0, 120),
           message: cleanBody,
@@ -1662,20 +1346,6 @@ export const storeRepository = {
         });
       }
       await batch.commit();
-      return true;
-    };
-
-    try {
-      const updatedPrimary = await applyToDb(db);
-      if (defaultDb) {
-        if (!updatedPrimary) {
-          await applyToDb(defaultDb);
-        } else {
-          void mirrorToDefaultDb(`ticket_message:${ticketId}`, async (target) => {
-            await applyToDb(target);
-          });
-        }
-      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${customerUid}/tickets/${ticketId}`);
     }
@@ -1684,22 +1354,16 @@ export const storeRepository = {
   async markTicketRead(ticket: SupportTicket, adminMode: boolean): Promise<void> {
     const needsClear = adminMode ? ticket.unreadForAdmin : ticket.unreadForCustomer;
     if (!needsClear || !ticket.userId || !ticket.id) return;
-    const patch = {
-      status: ticket.status || TicketStatus.OPEN,
-      lastMessage: (ticket.lastMessage || 'تمت القراءة').slice(0, 500),
-      unreadForAdmin: adminMode ? false : ticket.unreadForAdmin,
-      unreadForCustomer: adminMode ? ticket.unreadForCustomer : false,
-      updatedAt: serverTimestamp()
-    };
     try {
-      await updateDoc(doc(db, 'users', ticket.userId, 'tickets', ticket.id), patch);
+      await updateDoc(doc(db, 'users', ticket.userId, 'tickets', ticket.id), {
+        status: ticket.status || TicketStatus.OPEN,
+        lastMessage: (ticket.lastMessage || 'تمت القراءة').slice(0, 500),
+        unreadForAdmin: adminMode ? false : ticket.unreadForAdmin,
+        unreadForCustomer: adminMode ? ticket.unreadForCustomer : false,
+        updatedAt: serverTimestamp()
+      });
     } catch {
       // Non-blocking read receipt
-    }
-    if (defaultDb && (ticket.sourceDb === 'default' || ticket.sourceDb === 'both')) {
-      void mirrorToDefaultDb(`markTicketRead:${ticket.id}`, async (target) => {
-        await updateDoc(doc(target, 'users', ticket.userId, 'tickets', ticket.id), patch);
-      });
     }
   },
 
@@ -1713,12 +1377,6 @@ export const storeRepository = {
     } catch {
       // Non-blocking read marker
     }
-    void mirrorToDefaultDb(`markUserNotificationRead:${notificationId}`, async (target) => {
-      await updateDoc(doc(target, 'users', uid, 'notifications', notificationId), {
-        isRead: true,
-        read: true
-      });
-    });
   },
 
   async sendDirectMessageToCustomerAdmin(params: {
@@ -1752,8 +1410,8 @@ export const storeRepository = {
     const msgId = doc(collection(db, 'users', customerUid, 'tickets', ticketId, 'messages')).id;
     const path = `users/${customerUid}/notifications/${notifId}`;
 
-    const writeToDb = async (targetDb: Firestore) => {
-      const batch = writeBatch(targetDb);
+    try {
+      const batch = writeBatch(db);
       const notifPayload: Record<string, unknown> = {
         userId: customerUid,
         title: cleanTitle,
@@ -1767,7 +1425,7 @@ export const storeRepository = {
         createdAt: serverTimestamp()
       };
       if (optPromo && optPromo.length >= 2) notifPayload.promoCode = optPromo;
-      batch.set(doc(targetDb, 'users', customerUid, 'notifications', notifId), notifPayload);
+      batch.set(doc(db, 'users', customerUid, 'notifications', notifId), notifPayload);
 
       const ticketPayload: Record<string, unknown> = {
         userId: customerUid,
@@ -1787,9 +1445,9 @@ export const storeRepository = {
       if (optEmail) ticketPayload.customerEmail = optEmail;
       const optName = nonEmptyOrUndefined(customerName, 80);
       if (optName) ticketPayload.customerName = optName;
-      batch.set(doc(targetDb, 'users', customerUid, 'tickets', ticketId), ticketPayload);
+      batch.set(doc(db, 'users', customerUid, 'tickets', ticketId), ticketPayload);
 
-      batch.set(doc(targetDb, 'users', customerUid, 'tickets', ticketId, 'messages', msgId), {
+      batch.set(doc(db, 'users', customerUid, 'tickets', ticketId, 'messages', msgId), {
         ticketId,
         senderId: senderUid,
         senderRole: TicketSenderRole.ADMIN,
@@ -1799,11 +1457,6 @@ export const storeRepository = {
       });
 
       await batch.commit();
-    };
-
-    try {
-      await writeToDb(db);
-      void mirrorToDefaultDb(`direct_message:${customerUid}`, writeToDb);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -1902,34 +1555,52 @@ export const storeRepository = {
             ? 'تم إلغاء الطلب'
             : 'تحديث حالة الطلب';
 
-    const updateOnTarget = async (targetDb: Firestore, sendNotif: boolean): Promise<boolean> => {
-      const orderRef = isTopLevelOrder
-        ? doc(targetDb, 'orders', orderId)
-        : doc(targetDb, 'users', customerUid, 'orders', orderId);
-      const snap = await getDoc(orderRef);
-      if (!snap.exists()) return false;
-      const batch = writeBatch(targetDb);
-      if (isTopLevelOrder) {
-        batch.update(orderRef, {
-          status: newStatus,
-          timestamp: serverTimestamp()
-        });
-      } else {
-        batch.update(orderRef, {
+    try {
+      const topRef = doc(db, 'orders', orderId);
+      const userRef = customerUid ? doc(db, 'users', customerUid, 'orders', orderId) : null;
+      const [topSnap, userSnap] = await Promise.all([
+        getDoc(topRef),
+        userRef ? getDoc(userRef) : Promise.resolve(null)
+      ]);
+      const batch = writeBatch(db);
+      let updatedAny = false;
+
+      if (userRef && userSnap?.exists()) {
+        batch.update(userRef, {
           status: newStatus,
           paymentVerified,
-          updatedAt: serverTimestamp()
+          updatedAt: serverTimestamp(),
+          timestamp: serverTimestamp()
         });
+        updatedAny = true;
       }
+      if (topSnap.exists()) {
+        const topPatch: Record<string, unknown> = {
+          status: newStatus,
+          timestamp: serverTimestamp()
+        };
+        if ('paymentVerified' in (topSnap.data() ?? {})) {
+          topPatch.paymentVerified = paymentVerified;
+        }
+        if ('updatedAt' in (topSnap.data() ?? {})) {
+          topPatch.updatedAt = serverTimestamp();
+        }
+        batch.update(topRef, topPatch);
+        updatedAny = true;
+      }
+
+      if (!updatedAny) {
+        throw new Error('الطلب غير موجود في قاعدة البيانات.');
+      }
+
       if (
-        sendNotif &&
         customerUid &&
         (newStatus === OrderStatus.PROCESSING ||
           newStatus === OrderStatus.COMPLETED ||
           newStatus === OrderStatus.CANCELLED)
       ) {
         const orderTitle = orderNumber ? `تحديث الطلب ${orderNumber}` : 'تحديث حالة طلبك في 4R ONLINE';
-        batch.set(doc(targetDb, 'users', customerUid, 'notifications', notifId), {
+        batch.set(doc(db, 'users', customerUid, 'notifications', notifId), {
           userId: customerUid,
           title: orderTitle.slice(0, 120),
           message: label,
@@ -1942,21 +1613,8 @@ export const storeRepository = {
           createdAt: serverTimestamp()
         });
       }
-      await batch.commit();
-      return true;
-    };
 
-    try {
-      const updatedPrimary = await updateOnTarget(db, true);
-      if (defaultDb) {
-        if (!updatedPrimary) {
-          await updateOnTarget(defaultDb, true);
-        } else {
-          void mirrorToDefaultDb(`order_status:${orderId}`, async (target) => {
-            await updateOnTarget(target, true);
-          });
-        }
-      }
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
@@ -1969,47 +1627,42 @@ export const storeRepository = {
   ): Promise<void> {
     const path = isTopLevelOrder ? `orders/${orderId}` : `users/${customerUid}/orders/${orderId}`;
     try {
-      if (isTopLevelOrder) {
-        await deleteDoc(doc(db, 'orders', orderId));
-      } else {
-        await deleteDoc(doc(db, 'users', customerUid, 'orders', orderId));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'orders', orderId));
+      if (customerUid) {
+        batch.delete(doc(db, 'users', customerUid, 'orders', orderId));
       }
-      void mirrorToDefaultDb(`deleteOrder:${orderId}`, async (target) => {
-        if (isTopLevelOrder) {
-          await deleteDoc(doc(target, 'orders', orderId));
-        } else {
-          await deleteDoc(doc(target, 'users', customerUid, 'orders', orderId));
-        }
-      });
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   },
 
   async deleteAllOrdersAdmin(orders: StoreOrder[]): Promise<void> {
-    const deleteFromDb = async (targetDb: Firestore, list: StoreOrder[]) => {
-      const chunkSize = 400;
-      for (let i = 0; i < list.length; i += chunkSize) {
-        const batch = writeBatch(targetDb);
-        const slice = list.slice(i, i + chunkSize);
-        slice.forEach((o) => {
-          if (!o.id) return;
-          if (o.isTopLevelOrder) {
-            batch.delete(doc(targetDb, 'orders', o.id));
-          } else if (o.userId) {
-            batch.delete(doc(targetDb, 'users', o.userId, 'orders', o.id));
-          }
-        });
-        await batch.commit();
-      }
-    };
     try {
-      await deleteFromDb(db, orders.filter((o) => o.sourceDb !== 'default'));
-      if (defaultDb) {
-        const defaultOrders = orders.filter((o) => o.sourceDb === 'default' || o.sourceDb === 'both');
-        if (defaultOrders.length > 0) {
-          await mirrorToDefaultDb('deleteAllOrders', (target) => deleteFromDb(target, defaultOrders));
+      const refs: Array<ReturnType<typeof doc>> = [];
+      const seenPaths = new Set<string>();
+      orders.forEach((o) => {
+        if (!o.id) return;
+        const topRef = doc(db, 'orders', o.id);
+        if (!seenPaths.has(topRef.path)) {
+          seenPaths.add(topRef.path);
+          refs.push(topRef);
         }
+        if (o.userId) {
+          const userRef = doc(db, 'users', o.userId, 'orders', o.id);
+          if (!seenPaths.has(userRef.path)) {
+            seenPaths.add(userRef.path);
+            refs.push(userRef);
+          }
+        }
+      });
+
+      const chunkSize = 400;
+      for (let i = 0; i < refs.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        refs.slice(i, i + chunkSize).forEach((ref) => batch.delete(ref));
+        await batch.commit();
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, 'collectionGroup:orders');
@@ -2019,27 +1672,16 @@ export const storeRepository = {
   async adjustUserPointsAdmin(uid: string, nextPoints: number): Promise<void> {
     const path = `users/${uid}`;
     const safePoints = Math.max(0, Math.min(1000000, Math.round(nextPoints)));
-    const updateOnDb = async (targetDb: Firestore): Promise<boolean> => {
-      const ref = doc(targetDb, 'users', uid);
+    try {
+      const ref = doc(db, 'users', uid);
       const snap = await getDoc(ref);
-      if (!snap.exists()) return false;
+      if (!snap.exists()) {
+        throw new Error('المستخدم غير موجود.');
+      }
       await updateDoc(ref, {
         points: safePoints,
         updatedAt: serverTimestamp()
       });
-      return true;
-    };
-    try {
-      const updatedPrimary = await updateOnDb(db);
-      if (defaultDb) {
-        if (!updatedPrimary) {
-          await updateOnDb(defaultDb);
-        } else {
-          void mirrorToDefaultDb(`adjustUserPoints:${uid}`, async (target) => {
-            await updateOnDb(target);
-          });
-        }
-      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
@@ -2047,31 +1689,23 @@ export const storeRepository = {
 
   async adjustUserPointsDeltaAdmin(uid: string, delta: number): Promise<void> {
     const path = `users/${uid}`;
-    const applyTx = async (targetDb: Firestore): Promise<boolean> => {
-      const userRef = doc(targetDb, 'users', uid);
-      return runTransaction(targetDb, async (tx) => {
+    const userRef = doc(db, 'users', uid);
+    try {
+      await runTransaction(db, async (tx) => {
         const snap = await tx.get(userRef);
-        if (!snap.exists()) return false;
+        if (!snap.exists()) {
+          throw new Error('المستخدم غير موجود.');
+        }
         const cur = Number(snap.data()?.points ?? 0);
-        const next = Math.max(0, Math.min(1000000, Math.round((Number.isFinite(cur) ? cur : 0) + delta)));
+        const next = Math.max(
+          0,
+          Math.min(1000000, Math.round((Number.isFinite(cur) ? cur : 0) + delta))
+        );
         tx.update(userRef, {
           points: next,
           updatedAt: serverTimestamp()
         });
-        return true;
       });
-    };
-    try {
-      const updatedPrimary = await applyTx(db);
-      if (defaultDb) {
-        if (!updatedPrimary) {
-          await applyTx(defaultDb);
-        } else {
-          void mirrorToDefaultDb(`adjustUserPointsDelta:${uid}`, async (target) => {
-            await applyTx(target);
-          });
-        }
-      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
@@ -2082,14 +1716,14 @@ export const storeRepository = {
     inviterUser: UserProfile
   ): Promise<void> {
     const path = `users/${invitedUser.uid}`;
-    const applyOnDb = async (targetDb: Firestore): Promise<boolean> => {
-      const invitedRef = doc(targetDb, 'users', invitedUser.uid);
-      const inviterRef = doc(targetDb, 'users', inviterUser.uid);
-      return runTransaction(targetDb, async (tx) => {
+    const invitedRef = doc(db, 'users', invitedUser.uid);
+    const inviterRef = doc(db, 'users', inviterUser.uid);
+    try {
+      await runTransaction(db, async (tx) => {
         const invitedSnap = await tx.get(invitedRef);
         const inviterSnap = await tx.get(inviterRef);
         if (!invitedSnap.exists() || !inviterSnap.exists()) {
-          return false;
+          throw new Error('تعذر العثور على حساب المدعو أو الداعي.');
         }
         if (invitedSnap.data()?.referralRewarded === true) {
           throw new Error('تم صرف مكافأة هذه الدعوة بالفعل.');
@@ -2105,26 +1739,7 @@ export const storeRepository = {
           referralRewarded: true,
           updatedAt: serverTimestamp()
         });
-        return true;
       });
-    };
-
-    try {
-      const donePrimary = await applyOnDb(db);
-      if (defaultDb) {
-        if (!donePrimary) {
-          const doneDefault = await applyOnDb(defaultDb);
-          if (!doneDefault) {
-            throw new Error('تعذر العثور على حساب المدعو أو الداعي.');
-          }
-        } else {
-          void mirrorToDefaultDb(`referralReward:${invitedUser.uid}`, async (target) => {
-            await applyOnDb(target);
-          });
-        }
-      } else if (!donePrimary) {
-        throw new Error('تعذر العثور على حساب المدعو أو الداعي.');
-      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -2136,14 +1751,14 @@ export const storeRepository = {
   ): Promise<string | null> {
     const path = `redemption_requests/${req.id}`;
     const notifId = doc(collection(db, 'users', req.userId, 'notifications')).id;
+    const reqRef = doc(db, 'redemption_requests', req.id);
+    const userRef = doc(db, 'users', req.userId);
 
-    const applyOnDb = async (targetDb: Firestore): Promise<{ found: boolean; code: string | null }> => {
-      const reqRef = doc(targetDb, 'redemption_requests', req.id);
-      const userRef = doc(targetDb, 'users', req.userId);
-      return runTransaction(targetDb, async (tx) => {
+    try {
+      return await runTransaction(db, async (tx) => {
         const reqSnap = await tx.get(reqRef);
         if (!reqSnap.exists()) {
-          return { found: false, code: null };
+          throw new Error('طلب الاسترداد غير موجود.');
         }
         const reqData = reqSnap.data();
         if (reqData.status !== RedemptionStatus.PENDING) {
@@ -2151,7 +1766,8 @@ export const storeRepository = {
         }
 
         let issuedCode: string | null =
-          (typeof reqData.generatedPromoCode === 'string' && reqData.generatedPromoCode.trim().toUpperCase()) ||
+          (typeof reqData.generatedPromoCode === 'string' &&
+            reqData.generatedPromoCode.trim().toUpperCase()) ||
           req.generatedPromoCode?.trim().toUpperCase() ||
           null;
 
@@ -2171,7 +1787,7 @@ export const storeRepository = {
             if (!issuedCode || !isValidDocId(issuedCode)) {
               issuedCode = generateRedeemedPromoCode(pct);
             }
-            tx.set(doc(targetDb, 'promo_codes', issuedCode), {
+            tx.set(doc(db, 'promo_codes', issuedCode), {
               code: issuedCode,
               discountPercent: pct,
               maxUses: 1,
@@ -2192,7 +1808,7 @@ export const storeRepository = {
           const msg = issuedCode
             ? `تم تسليم مكافأة "${req.rewardTitle}" — كود الخصم الخاص بك: ${issuedCode}`
             : `تمت الموافقة وتنفيذ مكافأة "${req.rewardTitle}" بنجاح.`;
-          tx.set(doc(targetDb, 'users', req.userId, 'notifications', notifId), {
+          tx.set(doc(db, 'users', req.userId, 'notifications', notifId), {
             userId: req.userId,
             title: 'تم تنفيذ طلب استرداد النقاط',
             message: msg,
@@ -2211,28 +1827,8 @@ export const storeRepository = {
             timestamp: serverTimestamp()
           });
         }
-        return { found: true, code: issuedCode };
+        return issuedCode;
       });
-    };
-
-    try {
-      const resPrimary = await applyOnDb(db);
-      if (defaultDb) {
-        if (!resPrimary.found) {
-          const resDefault = await applyOnDb(defaultDb);
-          if (!resDefault.found) {
-            throw new Error('طلب الاسترداد غير موجود.');
-          }
-          return resDefault.code;
-        } else {
-          void mirrorToDefaultDb(`redemption:${req.id}`, async (target) => {
-            await applyOnDb(target);
-          });
-        }
-      } else if (!resPrimary.found) {
-        throw new Error('طلب الاسترداد غير موجود.');
-      }
-      return resPrimary.code;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -2242,9 +1838,6 @@ export const storeRepository = {
     const path = `redemption_requests/${requestId}`;
     try {
       await deleteDoc(doc(db, 'redemption_requests', requestId));
-      void mirrorToDefaultDb(`deleteRedemption:${requestId}`, (target) =>
-        deleteDoc(doc(target, 'redemption_requests', requestId))
-      );
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -2266,9 +1859,6 @@ export const storeRepository = {
     };
     try {
       await setDoc(doc(db, 'rewards', rewardId), payload);
-      void mirrorToDefaultDb(`saveReward:${rewardId}`, (target) =>
-        setDoc(doc(target, 'rewards', rewardId), payload)
-      );
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -2321,19 +1911,15 @@ export const storeRepository = {
         }
       }
     ];
-    const seedOn = async (targetDb: Firestore) => {
-      const batch = writeBatch(targetDb);
+    try {
+      const batch = writeBatch(db);
       defaults.forEach(({ id, item }) => {
-        batch.set(doc(targetDb, 'rewards', id), {
+        batch.set(doc(db, 'rewards', id), {
           ...item,
           updatedAt: serverTimestamp()
         });
       });
       await batch.commit();
-    };
-    try {
-      await seedOn(db);
-      void mirrorToDefaultDb('seedDefaultRewards', seedOn);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'rewards');
     }
@@ -2343,9 +1929,6 @@ export const storeRepository = {
     const path = `rewards/${rewardId}`;
     try {
       await deleteDoc(doc(db, 'rewards', rewardId));
-      void mirrorToDefaultDb(`deleteReward:${rewardId}`, (target) =>
-        deleteDoc(doc(target, 'rewards', rewardId))
-      );
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -2430,9 +2013,6 @@ export const storeRepository = {
     if (optAssigned) payload.assignedToUserId = optAssigned;
     try {
       await setDoc(doc(db, 'promo_codes', targetId), payload);
-      void mirrorToDefaultDb(`savePromoV2:${targetId}`, (target) =>
-        setDoc(doc(target, 'promo_codes', targetId), payload)
-      );
       if (promo.isActive !== false && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
         await storeRepository.setDefaultPromoDisabled(cleanCode, false);
       }
@@ -2445,21 +2025,21 @@ export const storeRepository = {
     const rawId = docIdOrCode.trim();
     const cleanCode = cleanPromoCodeKey(code ?? docIdOrCode);
     const path = `promo_codes/${rawId || cleanCode}`;
-    const deleteOn = async (targetDb: Firestore) => {
-      const batch = writeBatch(targetDb);
+    try {
+      const batch = writeBatch(db);
       if (isValidDocId(rawId)) {
-        batch.delete(doc(targetDb, 'promo_codes', rawId));
+        batch.delete(doc(db, 'promo_codes', rawId));
       }
       if (cleanCode && isValidDocId(cleanCode) && cleanCode !== rawId) {
-        batch.delete(doc(targetDb, 'promo_codes', cleanCode));
+        batch.delete(doc(db, 'promo_codes', cleanCode));
       }
       if (cleanCode) {
         if (isValidDocId(cleanCode)) {
-          batch.delete(doc(targetDb, 'store_promos', cleanCode));
+          batch.delete(doc(db, 'store_promos', cleanCode));
         }
         const [matchingPromosV1, matchingPromosV2] = await Promise.all([
-          getDocs(query(collection(targetDb, 'store_promos'), where('code', '==', cleanCode))),
-          getDocs(query(collection(targetDb, 'promo_codes'), where('code', '==', cleanCode)))
+          getDocs(query(collection(db, 'store_promos'), where('code', '==', cleanCode))),
+          getDocs(query(collection(db, 'promo_codes'), where('code', '==', cleanCode)))
         ]);
         matchingPromosV1.docs.forEach((d) => {
           if (isValidDocId(d.id)) batch.delete(d.ref);
@@ -2469,10 +2049,6 @@ export const storeRepository = {
         });
       }
       await batch.commit();
-    };
-    try {
-      await deleteOn(db);
-      void mirrorToDefaultDb(`deletePromoV2:${rawId || cleanCode}`, deleteOn);
       if (cleanCode && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
         await storeRepository.setDefaultPromoDisabled(cleanCode, true);
       }
@@ -2539,12 +2115,6 @@ export const storeRepository = {
       batch.set(doc(db, 'store_settings', 'main'), payload);
       batch.set(doc(db, 'app_config', 'general'), appConfigPayload);
       await batch.commit();
-      void mirrorToDefaultDb('saveStoreSettings', async (target) => {
-        const b = writeBatch(target);
-        b.set(doc(target, 'store_settings', 'main'), payload);
-        b.set(doc(target, 'app_config', 'general'), appConfigPayload);
-        await b.commit();
-      });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -2636,9 +2206,6 @@ export const storeRepository = {
     };
     try {
       await setDoc(doc(db, 'store_promos', targetId), payload);
-      void mirrorToDefaultDb(`savePromoCode:${targetId}`, (target) =>
-        setDoc(doc(target, 'store_promos', targetId), payload)
-      );
       if (promo.active !== false && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
         await storeRepository.setDefaultPromoDisabled(cleanCode, false);
       }
@@ -2651,21 +2218,21 @@ export const storeRepository = {
     const rawId = promoId.trim();
     const cleanCode = cleanPromoCodeKey(code ?? promoId);
     const path = `store_promos/${rawId || cleanCode}`;
-    const deleteOn = async (targetDb: Firestore) => {
-      const batch = writeBatch(targetDb);
+    try {
+      const batch = writeBatch(db);
       if (isValidDocId(rawId)) {
-        batch.delete(doc(targetDb, 'store_promos', rawId));
+        batch.delete(doc(db, 'store_promos', rawId));
       }
       if (cleanCode && isValidDocId(cleanCode) && cleanCode !== rawId) {
-        batch.delete(doc(targetDb, 'store_promos', cleanCode));
+        batch.delete(doc(db, 'store_promos', cleanCode));
       }
       if (cleanCode) {
         if (isValidDocId(cleanCode)) {
-          batch.delete(doc(targetDb, 'promo_codes', cleanCode));
+          batch.delete(doc(db, 'promo_codes', cleanCode));
         }
         const [matchingPromosV1, matchingPromosV2] = await Promise.all([
-          getDocs(query(collection(targetDb, 'store_promos'), where('code', '==', cleanCode))),
-          getDocs(query(collection(targetDb, 'promo_codes'), where('code', '==', cleanCode)))
+          getDocs(query(collection(db, 'store_promos'), where('code', '==', cleanCode))),
+          getDocs(query(collection(db, 'promo_codes'), where('code', '==', cleanCode)))
         ]);
         matchingPromosV1.docs.forEach((d) => {
           if (isValidDocId(d.id)) batch.delete(d.ref);
@@ -2675,10 +2242,6 @@ export const storeRepository = {
         });
       }
       await batch.commit();
-    };
-    try {
-      await deleteOn(db);
-      void mirrorToDefaultDb(`deletePromoCode:${rawId || cleanCode}`, deleteOn);
       if (cleanCode && StoreConfig.PROMO_RULES.some((r) => r.code === cleanCode)) {
         await storeRepository.setDefaultPromoDisabled(cleanCode, true);
       }
@@ -2701,17 +2264,17 @@ export const storeRepository = {
     const optCat = nonEmptyOrUndefined(ann.targetCategoryKey, 64);
     const optImg = nonEmptyOrUndefined(ann.imageData, 350000);
 
-    const writeOnDb = async (targetDb: Firestore) => {
+    try {
       let existingStoreCreatedAt: Timestamp | null = isEdit ? asTimestampOrNull(ann.createdAt) : null;
       let existingNotifCreatedAt: Timestamp | null = null;
 
       if (isEdit && !existingStoreCreatedAt) {
-        const snap = await getDoc(doc(targetDb, 'store_announcements', docId));
+        const snap = await getDoc(doc(db, 'store_announcements', docId));
         if (snap.exists()) {
           existingStoreCreatedAt = asTimestampOrNull(snap.data()?.createdAt);
         }
       }
-      const notifSnap = await getDoc(doc(targetDb, 'notifications', docId));
+      const notifSnap = await getDoc(doc(db, 'notifications', docId));
       if (notifSnap.exists()) {
         existingNotifCreatedAt = asTimestampOrNull(notifSnap.data()?.createdAt);
       }
@@ -2750,15 +2313,10 @@ export const storeRepository = {
       if (optCat) notifPayload.targetCategoryKey = optCat;
       if (optImg) notifPayload.imageData = optImg;
 
-      const batch = writeBatch(targetDb);
-      batch.set(doc(targetDb, 'store_announcements', docId), payload);
-      batch.set(doc(targetDb, 'notifications', docId), notifPayload);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'store_announcements', docId), payload);
+      batch.set(doc(db, 'notifications', docId), notifPayload);
       await batch.commit();
-    };
-
-    try {
-      await writeOnDb(db);
-      void mirrorToDefaultDb(`saveAnnouncement:${docId}`, writeOnDb);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -2766,26 +2324,18 @@ export const storeRepository = {
 
   async deleteAnnouncement(docId: string): Promise<void> {
     const path = `store_announcements/${docId}`;
-    const deleteOnDb = async (targetDb: Firestore) => {
-      const batch = writeBatch(targetDb);
-      batch.delete(doc(targetDb, 'store_announcements', docId));
-      batch.delete(doc(targetDb, 'notifications', docId));
-      await batch.commit();
-    };
     try {
-      await deleteOnDb(db);
-      void mirrorToDefaultDb(`deleteAnnouncement:${docId}`, deleteOnDb);
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'store_announcements', docId));
+      batch.delete(doc(db, 'notifications', docId));
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
   }
 };
 
-function mapAnnouncementDoc(
-  id: string,
-  d: Record<string, unknown>,
-  sourceDb: 'primary' | 'default' = 'primary'
-): StoreAnnouncement {
+function mapAnnouncementDoc(id: string, d: Record<string, unknown>): StoreAnnouncement {
   return {
     id,
     titleAr: String(d.titleAr ?? d.title ?? ''),
@@ -2797,17 +2347,12 @@ function mapAnnouncementDoc(
     imageData: d.imageData ? String(d.imageData) : null,
     pinned: Boolean(d.pinned),
     active: d.active !== undefined ? d.active !== false : d.isActive !== false,
-    sourceDb,
     createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined,
     updatedAt: (d.updatedAt ?? d.timestamp ?? d.createdAt) as Timestamp | undefined
   };
 }
 
-function mapPublicNotifToAnnouncement(
-  id: string,
-  d: Record<string, unknown>,
-  sourceDb: 'primary' | 'default' = 'primary'
-): StoreAnnouncement {
+function mapPublicNotifToAnnouncement(id: string, d: Record<string, unknown>): StoreAnnouncement {
   const rawType = String(d.kind ?? d.type ?? 'offer');
   const safeKind = rawType === 'product' || rawType === 'alert' ? rawType : 'offer';
   return {
@@ -2821,7 +2366,6 @@ function mapPublicNotifToAnnouncement(
     imageData: d.imageData ? String(d.imageData) : null,
     pinned: Boolean(d.pinned),
     active: d.isActive !== undefined ? d.isActive !== false : d.active !== false,
-    sourceDb,
     createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined,
     updatedAt: (d.updatedAt ?? d.timestamp ?? d.createdAt) as Timestamp | undefined
   };
@@ -2830,8 +2374,7 @@ function mapPublicNotifToAnnouncement(
 function mapUserNotificationDoc(
   id: string,
   fallbackUid: string,
-  d: Record<string, unknown>,
-  sourceDb: 'primary' | 'default' = 'primary'
+  d: Record<string, unknown>
 ): UserDirectNotification {
   const rawType = String(d.type ?? 'direct_message');
   const safeType: UserDirectNotification['type'] =
@@ -2848,7 +2391,6 @@ function mapUserNotificationDoc(
     promoCode: d.promoCode ? String(d.promoCode) : null,
     senderName: d.senderName ? String(d.senderName) : null,
     isRead: Boolean(d.isRead ?? d.read),
-    sourceDb,
     timestamp: (d.timestamp ?? d.createdAt) as Timestamp | undefined,
     createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined
   };
@@ -2857,8 +2399,7 @@ function mapUserNotificationDoc(
 function mapOrderDoc(
   id: string,
   d: Record<string, unknown>,
-  docPath = '',
-  sourceDb: 'primary' | 'default' = 'primary'
+  docPath = ''
 ): StoreOrder {
   const isTopLevelOrder = Boolean(docPath && !docPath.includes('/users/'));
   const subtotal = Number.isFinite(Number(d.subtotal))
@@ -2876,6 +2417,9 @@ function mapOrderDoc(
     : Number.isFinite(Number(d.finalPrice))
       ? Number(d.finalPrice)
       : subtotal;
+  const email = d.customerEmail ? String(d.customerEmail) : d.userEmail ? String(d.userEmail) : null;
+  const phone = d.phone ? String(d.phone) : d.userPhone ? String(d.userPhone) : null;
+  const summary = String(d.itemsSummary ?? d.itemsDetails ?? '');
 
   return {
     id,
@@ -2883,12 +2427,16 @@ function mapOrderDoc(
     orderNumber: String(d.orderNumber ?? (isTopLevelOrder ? `APP-${id.slice(0, 6).toUpperCase()}` : '')),
     status: String(d.status ?? OrderStatus.AWAITING_PAYMENT_REVIEW),
     paymentMethod: String(d.paymentMethod ?? PaymentMethod.VODAFONE_CASH),
-    itemsSummary: String(d.itemsSummary ?? d.itemsDetails ?? ''),
+    itemsSummary: summary,
+    itemsDetails: d.itemsDetails ? String(d.itemsDetails) : summary,
     itemsCount: Number.isFinite(Number(d.itemsCount)) ? Number(d.itemsCount) : 1,
     subtotal,
+    totalPrice: Number.isFinite(Number(d.totalPrice)) ? Number(d.totalPrice) : subtotal,
     discount,
+    discountAmount: Number.isFinite(Number(d.discountAmount)) ? Number(d.discountAmount) : discount,
     shippingFee: Number.isFinite(Number(d.shippingFee)) ? Number(d.shippingFee) : 0,
     totalAmount,
+    finalPrice: Number.isFinite(Number(d.finalPrice)) ? Number(d.finalPrice) : totalAmount,
     hasPhysicalItems:
       typeof d.hasPhysicalItems === 'boolean'
         ? d.hasPhysicalItems
@@ -2896,38 +2444,32 @@ function mapOrderDoc(
     paymentVerified: Boolean(d.paymentVerified),
     payerPhone: d.payerPhone ? String(d.payerPhone) : null,
     transferredAmount: Number.isFinite(Number(d.transferredAmount)) ? Number(d.transferredAmount) : null,
-    customerEmail: d.customerEmail
-      ? String(d.customerEmail)
-      : d.userEmail
-        ? String(d.userEmail)
-        : null,
+    customerEmail: email,
+    userEmail: email,
     recipientName: d.recipientName
       ? String(d.recipientName)
       : d.userName
         ? String(d.userName)
         : null,
-    phone: d.phone ? String(d.phone) : d.userPhone ? String(d.userPhone) : null,
+    phone,
+    userPhone: phone,
     shippingAddress: d.shippingAddress ? String(d.shippingAddress) : null,
     topUpDetails: d.topUpDetails ? String(d.topUpDetails) : null,
     userName: d.userName ? String(d.userName) : null,
     appliedPromoCode: d.appliedPromoCode ? String(d.appliedPromoCode) : null,
     orderType: d.orderType ? String(d.orderType) : null,
     isTopLevelOrder,
-    sourceDb,
     createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined,
-    updatedAt: (d.updatedAt ?? d.timestamp) as Timestamp | undefined
+    updatedAt: (d.updatedAt ?? d.timestamp ?? d.createdAt) as Timestamp | undefined,
+    timestamp: (d.timestamp ?? d.createdAt) as Timestamp | undefined
   };
 }
 
-function mapUserProfileDoc(
-  uid: string,
-  d: Record<string, unknown>,
-  sourceDb: 'primary' | 'default' = 'primary'
-): UserProfile {
+function mapUserProfileDoc(uid: string, d: Record<string, unknown>): UserProfile {
   const numericPoints = Number(d.points ?? 0);
   return {
     uid: String(d.uid ?? uid),
-    name: String(d.name ?? 'عميل 4R ONLINE'),
+    name: String(d.name ?? d.displayName ?? 'عميل 4R ONLINE'),
     email: String(d.email ?? ''),
     phone: String(d.phone ?? ''),
     points: Number.isFinite(numericPoints) ? Math.max(0, Math.round(numericPoints)) : 0,
@@ -2935,7 +2477,10 @@ function mapUserProfileDoc(
     referredBy: d.referredBy ? String(d.referredBy) : null,
     role: d.role === 'admin' ? 'admin' : 'user',
     referralRewarded: Boolean(d.referralRewarded),
-    sourceDb,
+    platform: d.platform ? String(d.platform) : null,
+    fcmToken: d.fcmToken ? String(d.fcmToken) : null,
+    photoUrl: d.photoUrl ? String(d.photoUrl) : d.photoURL ? String(d.photoURL) : null,
+    timestamp: (d.timestamp ?? d.createdAt) as Timestamp | undefined,
     createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined,
     updatedAt: (d.updatedAt ?? d.timestamp ?? d.createdAt) as Timestamp | undefined
   };
@@ -2954,11 +2499,7 @@ function mapRewardDoc(id: string, d: Record<string, unknown>): RewardItem {
   };
 }
 
-function mapRedemptionDoc(
-  id: string,
-  d: Record<string, unknown>,
-  sourceDb: 'primary' | 'default' = 'primary'
-): RedemptionRequest {
+function mapRedemptionDoc(id: string, d: Record<string, unknown>): RedemptionRequest {
   return {
     id,
     userId: String(d.userId ?? ''),
@@ -2972,16 +2513,11 @@ function mapRedemptionDoc(
     pointsDeducted: Number.isFinite(Number(d.pointsDeducted)) ? Number(d.pointsDeducted) : 0,
     generatedPromoCode: d.generatedPromoCode ? String(d.generatedPromoCode) : null,
     status: String(d.status ?? RedemptionStatus.PENDING),
-    sourceDb,
     timestamp: (d.timestamp ?? d.createdAt) as Timestamp | undefined
   };
 }
 
-function mapTicketDoc(
-  id: string,
-  d: Record<string, unknown>,
-  sourceDb: 'primary' | 'default' = 'primary'
-): SupportTicket {
+function mapTicketDoc(id: string, d: Record<string, unknown>): SupportTicket {
   return {
     id,
     userId: String(d.userId ?? ''),
@@ -2996,7 +2532,6 @@ function mapTicketDoc(
     customerName: d.customerName ? String(d.customerName) : null,
     unreadForAdmin: Boolean(d.unreadForAdmin),
     unreadForCustomer: Boolean(d.unreadForCustomer),
-    sourceDb,
     createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined,
     updatedAt: (d.updatedAt ?? d.timestamp ?? d.createdAt) as Timestamp | undefined
   };

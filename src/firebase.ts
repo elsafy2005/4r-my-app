@@ -42,19 +42,7 @@ function createFirestore(): Firestore {
   }
 }
 
-function createDefaultBridgeFirestore(): Firestore | null {
-  if (!PRIMARY_FIRESTORE_DB_ID || PRIMARY_FIRESTORE_DB_ID === '(default)') {
-    return null;
-  }
-  try {
-    return getFirestore(app);
-  } catch {
-    return null;
-  }
-}
-
 export const db = createFirestore();
-export const defaultDb: Firestore | null = createDefaultBridgeFirestore();
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

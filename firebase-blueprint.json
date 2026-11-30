@@ -151,6 +151,14 @@
           "type": "string",
           "description": "Optional customer display name."
         },
+        "userEmail": {
+          "type": "string",
+          "description": "Unified customer email field."
+        },
+        "userPhone": {
+          "type": "string",
+          "description": "Unified customer phone field."
+        },
         "appliedPromoCode": {
           "type": "string",
           "description": "Optional promo code applied to the order."
@@ -158,6 +166,27 @@
         "orderType": {
           "type": "string",
           "description": "Optional order category (product, topup, maintenance, mixed)."
+        },
+        "itemsDetails": {
+          "type": "string",
+          "description": "Unified items summary details."
+        },
+        "totalPrice": {
+          "type": "number",
+          "description": "Unified subtotal price."
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Unified discount amount."
+        },
+        "finalPrice": {
+          "type": "number",
+          "description": "Unified final order price."
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Unified server timestamp."
         },
         "createdAt": {
           "type": "string",
@@ -491,6 +520,7 @@
       "properties": {
         "uid": { "type": "string" },
         "name": { "type": "string" },
+        "displayName": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
         "points": { "type": "integer" },
@@ -500,12 +530,14 @@
         "referralRewarded": { "type": "boolean" },
         "fcmToken": { "type": "string" },
         "photoUrl": { "type": "string" },
+        "photoURL": { "type": "string" },
         "platform": { "type": "string" },
+        "lastLogin": { "type": "string", "format": "date-time" },
         "timestamp": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "name", "email", "points", "referralCode", "role"]
+      "required": ["uid", "email", "points", "role"]
     },
     "RewardItem": {
       "title": "RewardItem",
@@ -573,17 +605,36 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
+        "orderNumber": { "type": "string" },
         "userName": { "type": "string" },
         "userEmail": { "type": "string" },
+        "customerEmail": { "type": "string" },
         "userPhone": { "type": "string" },
+        "phone": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "shippingAddress": { "type": "string" },
+        "topUpDetails": { "type": "string" },
         "orderType": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["vodafone_cash", "instapay", "cash"] },
+        "paymentVerified": { "type": "boolean" },
+        "payerPhone": { "type": "string" },
+        "transferredAmount": { "type": "number" },
+        "hasPhysicalItems": { "type": "boolean" },
+        "itemsCount": { "type": "integer" },
+        "itemsSummary": { "type": "string" },
         "itemsDetails": { "type": "string" },
+        "subtotal": { "type": "number" },
         "totalPrice": { "type": "number" },
         "appliedPromoCode": { "type": "string" },
+        "discount": { "type": "number" },
         "discountAmount": { "type": "number" },
+        "shippingFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
         "finalPrice": { "type": "number" },
         "status": { "type": "string", "enum": ["pending", "processing", "completed", "cancelled", "awaiting_payment_review"] },
-        "timestamp": { "type": "string", "format": "date-time" }
+        "timestamp": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "userEmail", "itemsDetails", "finalPrice", "status", "timestamp"]
     },

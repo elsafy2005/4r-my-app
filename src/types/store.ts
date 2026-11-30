@@ -77,14 +77,7 @@ export function toTimestampDate(ts: unknown): Date | null {
 }
 
 export interface AdminSyncStatus {
-  primaryDbId: string;
-  bridgeActive: boolean;
-  defaultDbReachable: boolean | null;
-  defaultDbError: string | null;
-  primaryUsersCount: number;
-  defaultUsersCount: number;
-  primaryOrdersCount: number;
-  defaultOrdersCount: number;
+  databaseId: string;
   listenerErrors: Record<string, string>;
 }
 
@@ -326,12 +319,18 @@ export interface StoreOrder {
   shippingAddress?: string | null;
   topUpDetails?: string | null;
   userName?: string | null;
+  userEmail?: string | null;
+  userPhone?: string | null;
+  itemsDetails?: string | null;
+  totalPrice?: number | null;
+  discountAmount?: number | null;
+  finalPrice?: number | null;
   appliedPromoCode?: string | null;
   orderType?: string | null;
   isTopLevelOrder?: boolean;
-  sourceDb?: 'primary' | 'default' | 'both';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+  timestamp?: Timestamp | null;
 }
 
 export interface SavedGameAccount {
@@ -367,7 +366,6 @@ export interface SupportTicket {
   customerName?: string | null;
   unreadForAdmin: boolean;
   unreadForCustomer: boolean;
-  sourceDb?: 'primary' | 'default' | 'both';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -582,7 +580,6 @@ export interface StoreAnnouncement {
   imageData?: string | null;
   pinned: boolean;
   active: boolean;
-  sourceDb?: 'primary' | 'default' | 'both';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -641,7 +638,8 @@ export interface UserProfile {
   referralRewarded?: boolean;
   platform?: string | null;
   fcmToken?: string | null;
-  sourceDb?: 'primary' | 'default' | 'both';
+  photoUrl?: string | null;
+  timestamp?: Timestamp | null;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -690,7 +688,6 @@ export interface RedemptionRequest {
   pointsDeducted: number;
   generatedPromoCode?: string | null;
   status: string;
-  sourceDb?: 'primary' | 'default' | 'both';
   timestamp?: Timestamp | null;
 }
 
@@ -715,7 +712,6 @@ export interface UserDirectNotification {
   promoCode?: string | null;
   senderName?: string | null;
   isRead: boolean;
-  sourceDb?: 'primary' | 'default' | 'both';
   timestamp?: Timestamp | null;
   createdAt?: Timestamp | null;
 }

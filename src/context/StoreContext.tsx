@@ -314,14 +314,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   const [adminRedemptionRequests, setAdminRedemptionRequests] = useState<RedemptionRequest[]>([]);
   const [adminSyncStatus, setAdminSyncStatus] = useState<AdminSyncStatus>({
-    primaryDbId: PRIMARY_FIRESTORE_DB_ID,
-    bridgeActive: false,
-    defaultDbReachable: null,
-    defaultDbError: null,
-    primaryUsersCount: 0,
-    defaultUsersCount: 0,
-    primaryOrdersCount: 0,
-    defaultOrdersCount: 0,
+    databaseId: PRIMARY_FIRESTORE_DB_ID || '(default)',
     listenerErrors: {}
   });
 

@@ -871,25 +871,21 @@ export const DeveloperMarketingTab: React.FC<{
           <p className="font-bold text-cyan-300">
             مزامنة الإشعارات مع تطبيق الأندرويد: يتم النشر في المجموعتين{' '}
             <code className="px-1 py-0.5 rounded bg-black/30">store_announcements</code> و{' '}
-            <code className="px-1 py-0.5 rounded bg-black/30">notifications</code>
-            {adminSyncStatus?.bridgeActive && adminSyncStatus?.defaultDbReachable
-              ? ' (وعلى القاعدة الأساسية + الافتراضية default تلقائياً)'
-              : ''}
-            .
+            <code className="px-1 py-0.5 rounded bg-black/30">notifications</code> على نفس قاعدة البيانات.
           </p>
           {adminSyncStatus && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--text-muted)]">
               <span>
-                معرّف قاعدة البيانات الحالية:{' '}
+                معرّف قاعدة البيانات الموحدة:{' '}
                 <code className="text-[var(--text-main)] font-bold">
-                  {adminSyncStatus.primaryDbId}
+                  {adminSyncStatus.databaseId}
                 </code>
               </span>
               {onCopyText && (
                 <button
                   type="button"
                   onClick={() =>
-                    void onCopyText(adminSyncStatus.primaryDbId, 'معرّف قاعدة البيانات')
+                    void onCopyText(adminSyncStatus.databaseId, 'معرّف قاعدة البيانات')
                   }
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[var(--primary)] font-bold cursor-pointer"
                 >
@@ -898,11 +894,6 @@ export const DeveloperMarketingTab: React.FC<{
                 </button>
               )}
             </div>
-          )}
-          {adminSyncStatus?.defaultDbError && (
-            <p className="text-amber-300 font-bold">
-              تنبيه الربط: {adminSyncStatus.defaultDbError}. تأكد أن تطبيق الأندرويد يقرأ من نفس معرّف القاعدة أعلاه (وإشعارات النظام والتطبيق مغلق تتطلب تفعيل FCM داخل التطبيق).
-            </p>
           )}
         </div>
 
