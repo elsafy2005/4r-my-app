@@ -18,6 +18,9 @@ import {
   ORDER_STATUS_LABELS,
   OrderStatus,
   orderStatusFromKey,
+  REDEMPTION_STATUS_LABELS,
+  RedemptionStatus,
+  redemptionStatusFromKey,
   REPLACEMENT_STATUS_LABELS,
   ReplacementStatus,
   replacementStatusFromKey,
@@ -143,6 +146,22 @@ export const WarrantyStatusChip: React.FC<{ statusKey: string }> = ({ statusKey 
   );
 };
 
+export const RedemptionStatusChip: React.FC<{ statusKey: string }> = ({ statusKey }) => {
+  const status = redemptionStatusFromKey(statusKey);
+  const label = REDEMPTION_STATUS_LABELS[status];
+  let styleClass = 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+  if (status === RedemptionStatus.COMPLETED) {
+    styleClass = 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
+  } else if (status === RedemptionStatus.REJECTED) {
+    styleClass = 'bg-rose-500/15 text-rose-400 border-rose-500/30';
+  }
+  return (
+    <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold border ${styleClass}`}>
+      {label}
+    </span>
+  );
+};
+
 export const OfflineReconnectingBanner: React.FC<{
   isOnline: boolean;
   onRetry: () => void;
@@ -208,7 +227,7 @@ export const GuestSignInPromptModal: React.FC<{
           <Lock className="w-8 h-8" />
         </div>
 
-        <h3 className="text-xl font-extrabold">سجّل دخولك أولاً</h3>
+        <h3 className="text-xl font-extrabold">تسجيل الدخول في 4R ONLINE</h3>
         <p className="text-sm text-[var(--text-muted)] leading-relaxed">{reasonMessage}</p>
 
         <div className="rounded-2xl bg-[var(--bg-card)] p-3 flex items-center gap-2.5 text-right">

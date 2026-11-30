@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { Gamepad2, ShoppingCart, Store, User } from 'lucide-react';
+import { Gamepad2, Gift, ShoppingCart, Store, User } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   GuestSignInPromptModal,
@@ -15,6 +15,9 @@ import { OrderStatus, StoreUiSlots } from './types/store';
 
 const GameTopUpScreen = lazy(() =>
   import('./screens/GameTopUpScreen').then((m) => ({ default: m.GameTopUpScreen }))
+);
+const RewardsScreen = lazy(() =>
+  import('./screens/RewardsScreen').then((m) => ({ default: m.RewardsScreen }))
 );
 const CartCheckoutScreen = lazy(() =>
   import('./screens/CartCheckoutScreen').then((m) => ({ default: m.CartCheckoutScreen }))
@@ -73,7 +76,9 @@ const AppShell: React.FC = () => {
     uiSlots,
     showMessage,
     developerStudioOpen,
-    isAdminUser
+    isAdminUser,
+    availablePoints,
+    isSignedIn
   } = useStore();
 
   const navItems: Array<{
@@ -84,8 +89,9 @@ const AppShell: React.FC = () => {
   }> = [
     { id: 'store', label: 'المتجر', icon: Store },
     { id: 'topup', label: 'شحن الألعاب', icon: Gamepad2 },
+    { id: 'rewards', label: 'المكافآت', icon: Gift, badge: isSignedIn && availablePoints > 0 ? availablePoints : undefined },
     { id: 'cart', label: 'السلة', icon: ShoppingCart, badge: cartTotalUnits },
-    { id: 'orders', label: 'طلباتي', icon: User }
+    { id: 'orders', label: 'حسابي', icon: User }
   ];
 
   const customStoreLogo = uiSlots[StoreUiSlots.STORE_LOGO]?.imageData;
@@ -111,11 +117,11 @@ const AppShell: React.FC = () => {
           <div className="flex items-center gap-3 px-2 py-3 mb-2">
             <img
               src={storeLogoSrc}
-              alt="4R"
+              alt="4R ONLINE"
               className="w-10 h-10 rounded-xl object-cover border border-cyan-400/30"
             />
             <div>
-              <p className="text-base font-black">4R Store</p>
+              <p className="text-base font-black">4R ONLINE</p>
               <p className="text-[11px] text-[var(--text-muted)]">متجر 4R الرسمي</p>
             </div>
           </div>
@@ -157,6 +163,7 @@ const AppShell: React.FC = () => {
           <Suspense fallback={<TabLoadingFallback />}>
             {activeTab === 'store' && <HomeStoreScreen />}
             {activeTab === 'topup' && <GameTopUpScreen />}
+            {activeTab === 'rewards' && <RewardsScreen />}
             {activeTab === 'cart' && <CartCheckoutScreen />}
             {activeTab === 'orders' && <OrdersProfileScreen />}
           </Suspense>
@@ -165,7 +172,7 @@ const AppShell: React.FC = () => {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 pb-safe bg-[var(--bg-surface)]/95 backdrop-blur-lg border-t border-[var(--border-color)]">
-        <div className="grid grid-cols-4 h-16 px-2">
+        <div className="grid grid-cols-5 h-16 px-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -251,7 +258,8 @@ const AppShell: React.FC = () => {
                       t.userId,
                       t.orderId,
                       OrderStatus.PROCESSING,
-                      true
+                      true,
+                      Boolean(matched?.isTopLevelOrder)
                     );
                     showMessage(`تم تأكيد دفع الطلب ${t.orderNumber}`);
                   }

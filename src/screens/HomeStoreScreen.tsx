@@ -125,7 +125,7 @@ export const HomeStoreScreen: React.FC = () => {
           />
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black tracking-tight">4R Store</h1>
+              <h1 className="text-xl font-black tracking-tight">4R ONLINE</h1>
               {isAdminUser && (
                 <button
                   type="button"

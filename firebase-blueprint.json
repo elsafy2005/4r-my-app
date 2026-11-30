@@ -147,6 +147,18 @@
           "type": "string",
           "description": "Optional summary of player IDs for top-up items."
         },
+        "userName": {
+          "type": "string",
+          "description": "Optional customer display name."
+        },
+        "appliedPromoCode": {
+          "type": "string",
+          "description": "Optional promo code applied to the order."
+        },
+        "orderType": {
+          "type": "string",
+          "description": "Optional order category (product, topup, maintenance, mixed)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -470,9 +482,112 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "4R ONLINE registered user profile with loyalty points, unique referral code, and RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "points": { "type": "integer" },
+        "referralCode": { "type": "string" },
+        "referredBy": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "referralRewarded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "points", "referralCode", "role", "createdAt", "updatedAt"]
+    },
+    "RewardItem": {
+      "title": "RewardItem",
+      "description": "Loyalty reward redeemable for points (free item/service or promo code up to 50%).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "requiredPoints": { "type": "integer" },
+        "type": { "type": "string", "enum": ["free_item", "promo_code"] },
+        "discountPercent": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "requiredPoints", "type", "discountPercent", "isActive", "updatedAt"]
+    },
+    "RedemptionRequest": {
+      "title": "RedemptionRequest",
+      "description": "Points redemption request submitted by a user and fulfilled by admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userPhone": { "type": "string" },
+        "rewardId": { "type": "string" },
+        "rewardTitle": { "type": "string" },
+        "rewardType": { "type": "string", "enum": ["free_item", "promo_code"] },
+        "discountPercent": { "type": "integer" },
+        "pointsDeducted": { "type": "integer" },
+        "generatedPromoCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "completed", "rejected"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "rewardTitle", "pointsDeducted", "status", "timestamp"]
+    },
+    "PromoCodeV2": {
+      "title": "PromoCodeV2",
+      "description": "Promo code synced with Android 4R ONLINE app supporting maxUses, usedCount, and user assignment.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "discountPercent": { "type": "integer" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "assignedToUserId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "discountPercent", "maxUses", "usedCount", "isActive", "updatedAt"]
+    },
+    "AppConfigGeneral": {
+      "title": "AppConfigGeneral",
+      "description": "Shared 4R ONLINE general app configuration including direct APK download URL.",
+      "type": "object",
+      "properties": {
+        "appDownloadUrl": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["appDownloadUrl", "updatedAt"]
+    },
+    "TopLevelOrder": {
+      "title": "TopLevelOrder",
+      "description": "Top-level Android 4R ONLINE orders collection synced with admin orders view.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userPhone": { "type": "string" },
+        "orderType": { "type": "string" },
+        "itemsDetails": { "type": "string" },
+        "totalPrice": { "type": "number" },
+        "appliedPromoCode": { "type": "string" },
+        "discountAmount": { "type": "number" },
+        "finalPrice": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "processing", "completed", "cancelled", "awaiting_payment_review"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "itemsDetails", "finalPrice", "status", "timestamp"]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User loyalty profiles with points, referral codes, phone, and role."
+    },
     "/users/{userId}/cart_items/{cartItemId}": {
       "schema": { "$ref": "#/entities/CartItem" },
       "description": "User-scoped shopping cart items."
@@ -500,6 +615,26 @@
     "/users/{userId}/warranty_requests/{requestId}": {
       "schema": { "$ref": "#/entities/WarrantyRequest" },
       "description": "User-scoped 1-year warranty replacement requests."
+    },
+    "/rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/RewardItem" },
+      "description": "Admin-managed loyalty rewards catalog."
+    },
+    "/redemption_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RedemptionRequest" },
+      "description": "User points redemption requests managed by admin."
+    },
+    "/promo_codes/{code}": {
+      "schema": { "$ref": "#/entities/PromoCodeV2" },
+      "description": "Percentage promo codes (5%-50%) synced across web and Android."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/TopLevelOrder" },
+      "description": "Top-level Android orders collection for unified fulfillment."
+    },
+    "/app_config/general": {
+      "schema": { "$ref": "#/entities/AppConfigGeneral" },
+      "description": "Shared 4R ONLINE app download URL configuration."
     },
     "/store_settings/main": {
       "schema": { "$ref": "#/entities/StoreSettings" },

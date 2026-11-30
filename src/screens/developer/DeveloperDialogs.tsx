@@ -6,7 +6,10 @@ import {
   ANNOUNCEMENT_KIND_LABELS,
   GameTopUpTitle,
   LiveStoreSettings,
+  PromoCodeV2,
   RemoteCatalogItem,
+  RewardItem,
+  RewardType,
   StoreAnnouncement,
   StoreCategory,
   StorePromoCode,
@@ -1135,3 +1138,288 @@ export const ChangeDeveloperAuthModal: React.FC<{
     </div>
   );
 };
+
+export const RewardEditorModal: React.FC<{
+  open: boolean;
+  existing: RewardItem | null;
+  onClose: () => void;
+  onSave: (rewardId: string, reward: RewardItem) => Promise<void>;
+}> = ({ open, existing, onClose, onSave }) => {
+  const [title, setTitle] = useState(existing?.title ?? '');
+  const [description, setDescription] = useState(existing?.description ?? '');
+  const [requiredPoints, setRequiredPoints] = useState(
+    existing?.requiredPoints ? String(existing.requiredPoints) : '100'
+  );
+  const [type, setType] = useState<RewardType>(existing?.type ?? 'free_item');
+  const [discountPercent, setDiscountPercent] = useState(
+    existing?.discountPercent ? String(existing.discountPercent) : '20'
+  );
+  const [isActive, setIsActive] = useState(existing?.isActive ?? true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  if (!open) return null;
+
+  const handleSave = async () => {
+    const cleanTitle = title.trim();
+    const pts = Number(StoreConfig.normalizeDigits(requiredPoints));
+    const pct = Number(StoreConfig.normalizeDigits(discountPercent));
+    if (cleanTitle.length < 2) {
+      setErrorMsg('أدخل اسم المكافأة');
+      return;
+    }
+    if (!Number.isFinite(pts) || pts < 1) {
+      setErrorMsg('أدخل عدد نقاط صحيح أكبر من 0');
+      return;
+    }
+    if (type === 'promo_code' && (!Number.isFinite(pct) || pct < 5 || pct > 50)) {
+      setErrorMsg('نسبة خصم البرومو كود يجب أن تكون بين 5% و 50%');
+      return;
+    }
+    const rewardId = existing?.id ?? `reward_${Date.now()}`;
+    setSaving(true);
+    await onSave(rewardId, {
+      id: rewardId,
+      title: cleanTitle,
+      description: description.trim(),
+      requiredPoints: Math.round(pts),
+      type,
+      discountPercent: type === 'promo_code' ? Math.round(pct) : 0,
+      isActive
+    });
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-extrabold">{existing ? 'تعديل المكافأة' : 'إضافة مكافأة نقاط جديدة'}</h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl bg-[var(--bg-card)] cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setType('free_item')}
+            className={`flex-1 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+              type === 'free_item'
+                ? 'bg-emerald-500 text-slate-950 border-transparent'
+                : 'bg-[var(--bg-card)] border-[var(--border-color)]'
+            }`}
+          >
+            منتج / خدمة مجانية
+          </button>
+          <button
+            type="button"
+            onClick={() => setType('promo_code')}
+            className={`flex-1 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+              type === 'promo_code'
+                ? 'bg-cyan-500 text-slate-950 border-transparent'
+                : 'bg-[var(--bg-card)] border-[var(--border-color)]'
+            }`}
+          >
+            برومو كود خصم (حتى 50%)
+          </button>
+        </div>
+
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="اسم المكافأة (مثال: اسكرينة هيدروجيل مجانية)"
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+        />
+
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="تفاصيل المكافأة وشروط الاستلام"
+          rows={2}
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+        />
+
+        <div className={type === 'promo_code' ? 'grid grid-cols-2 gap-2' : ''}>
+          <div>
+            <label className="text-[11px] font-bold text-[var(--text-muted)]">النقاط المطلوبة</label>
+            <input
+              type="number"
+              value={requiredPoints}
+              onChange={(e) => setRequiredPoints(e.target.value)}
+              className="mt-1 w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm"
+            />
+          </div>
+          {type === 'promo_code' && (
+            <div>
+              <label className="text-[11px] font-bold text-[var(--text-muted)]">نسبة الخصم (5% - 50%)</label>
+              <input
+                type="number"
+                min={5}
+                max={50}
+                value={discountPercent}
+                onChange={(e) => setDiscountPercent(e.target.value)}
+                className="mt-1 w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+        </div>
+
+        <label className="flex items-center gap-2 text-xs cursor-pointer">
+          <input
+            type="checkbox"
+            checked={isActive}
+            onChange={(e) => setIsActive(e.target.checked)}
+            className="w-4 h-4 accent-cyan-400"
+          />
+          <span>تفعيل المكافأة للعملاء</span>
+        </label>
+
+        {errorMsg && <p className="text-xs font-bold text-rose-400">{errorMsg}</p>}
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void handleSave()}
+          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm cursor-pointer"
+        >
+          {saving ? 'جاري الحفظ...' : 'حفظ المكافأة'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const PromoCodeV2EditorModal: React.FC<{
+  open: boolean;
+  existing: PromoCodeV2 | null;
+  onClose: () => void;
+  onSave: (promo: PromoCodeV2) => Promise<void>;
+}> = ({ open, existing, onClose, onSave }) => {
+  const [code, setCode] = useState(existing?.code ?? '');
+  const [discountPercent, setDiscountPercent] = useState(
+    existing?.discountPercent ? String(existing.discountPercent) : '15'
+  );
+  const [maxUses, setMaxUses] = useState(existing ? String(existing.maxUses) : '100');
+  const [assignedToUserId, setAssignedToUserId] = useState(existing?.assignedToUserId ?? '');
+  const [isActive, setIsActive] = useState(existing?.isActive ?? true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  if (!open) return null;
+
+  const handleSave = async () => {
+    const cleanCode = code.trim().toUpperCase().replace(/\s+/g, '');
+    const pct = Number(StoreConfig.normalizeDigits(discountPercent));
+    const maxU = Number(StoreConfig.normalizeDigits(maxUses));
+    if (cleanCode.length < 2 || cleanCode.length > 24) {
+      setErrorMsg('الكود يجب أن يكون بين ٢ و ٢٤ حرف');
+      return;
+    }
+    if (!Number.isFinite(pct) || pct < 1 || pct > 50) {
+      setErrorMsg('نسبة الخصم يجب أن تكون بين 1% و 50%');
+      return;
+    }
+    setSaving(true);
+    await onSave({
+      code: cleanCode,
+      discountPercent: Math.round(pct),
+      maxUses: Number.isFinite(maxU) && maxU >= 0 ? Math.round(maxU) : 0,
+      usedCount: existing?.usedCount ?? 0,
+      isActive,
+      assignedToUserId: assignedToUserId.trim() || null
+    });
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-extrabold">
+            {existing ? 'تعديل برومو كود (5% - 50%)' : 'إضافة برومو كود (5% - 50%)'}
+          </h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl bg-[var(--bg-card)] cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <input
+          type="text"
+          value={code}
+          disabled={Boolean(existing)}
+          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
+          placeholder="الكود (مثال: 4R50)"
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm font-bold uppercase disabled:opacity-60"
+        />
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="text-[11px] font-bold text-[var(--text-muted)]">نسبة الخصم (1% - 50%)</label>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={discountPercent}
+              onChange={(e) => setDiscountPercent(e.target.value)}
+              className="mt-1 w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-bold text-[var(--text-muted)]">أقصى عدد استخدام (0 = مفتوح)</label>
+            <input
+              type="number"
+              min={0}
+              value={maxUses}
+              onChange={(e) => setMaxUses(e.target.value)}
+              className="mt-1 w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+
+        <input
+          type="text"
+          value={assignedToUserId}
+          onChange={(e) => setAssignedToUserId(e.target.value)}
+          placeholder="UID لمستخدم محدد (اختياري — اتركه فارغاً للعامة)"
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-xs"
+        />
+
+        <label className="flex items-center gap-2 text-xs cursor-pointer">
+          <input
+            type="checkbox"
+            checked={isActive}
+            onChange={(e) => setIsActive(e.target.checked)}
+            className="w-4 h-4 accent-cyan-400"
+          />
+          <span>تفعيل الكود حالياً</span>
+        </label>
+
+        {errorMsg && <p className="text-xs font-bold text-rose-400">{errorMsg}</p>}
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void handleSave()}
+          className="w-full rounded-2xl bg-[var(--primary)] text-slate-950 font-extrabold py-3 text-sm cursor-pointer"
+        >
+          {saving ? 'جاري الحفظ...' : 'حفظ الكود'}
+        </button>
+      </div>
+    </div>
+  );
+};
+

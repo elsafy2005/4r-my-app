@@ -31,6 +31,7 @@ export const CartCheckoutScreen: React.FC = () => {
   const {
     isSignedIn,
     currentUser,
+    userProfile,
     storeSettings,
     cartItems,
     cartSubtotal,
@@ -317,7 +318,8 @@ export const CartCheckoutScreen: React.FC = () => {
         cartTotal={cartTotal}
         hasPhysicalItems={cartHasPhysicalItems}
         hasTopUpItems={cartHasTopUpItems}
-        defaultRecipientName={currentUser?.displayName || ''}
+        defaultRecipientName={userProfile?.name || currentUser?.displayName || ''}
+        defaultPhone={userProfile?.phone || ''}
         storeSettings={storeSettings}
         onClose={() => setCheckoutOpen(false)}
         onCopy={(txt) => {
@@ -343,6 +345,7 @@ interface CheckoutModalProps {
   hasPhysicalItems: boolean;
   hasTopUpItems: boolean;
   defaultRecipientName: string;
+  defaultPhone: string;
   storeSettings: ReturnType<typeof useStore>['storeSettings'];
   onClose: () => void;
   onCopy: (text: string) => void;
@@ -362,6 +365,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
   hasPhysicalItems,
   hasTopUpItems,
   defaultRecipientName,
+  defaultPhone,
   storeSettings,
   onClose,
   onCopy,
@@ -371,7 +375,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [payerPhone, setPayerPhone] = useState('');
   const [transferredAmountRaw, setTransferredAmountRaw] = useState(String(Math.round(cartTotal)));
   const [recipientName, setRecipientName] = useState(defaultRecipientName);
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(defaultPhone);
   const [address, setAddress] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -379,12 +383,14 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
   useEffect(() => {
     if (open) {
       setTransferredAmountRaw(String(Math.round(cartTotal)));
+      setRecipientName((prev) => prev || defaultRecipientName);
+      setPhone((prev) => prev || defaultPhone);
       setErrorMsg(null);
       if (hasTopUpItems && paymentMethod === PaymentMethod.CASH) {
         setPaymentMethod(PaymentMethod.VODAFONE_CASH);
       }
     }
-  }, [open, cartTotal, hasTopUpItems, paymentMethod]);
+  }, [open, cartTotal, hasTopUpItems, paymentMethod, defaultRecipientName, defaultPhone]);
 
   if (!open) return null;
 

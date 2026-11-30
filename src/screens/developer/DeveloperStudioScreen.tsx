@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCheck,
   CheckCircle2,
+  Coins,
   Copy,
   Edit3,
   Eye,
   EyeOff,
   Gamepad2,
+  Gift,
   KeyRound,
   Lock,
   MessageSquare,
@@ -16,13 +18,17 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
+  Tag,
   Trash2,
+  Users,
   Wrench,
-  X
+  X,
+  XCircle
 } from 'lucide-react';
 import { Timestamp } from 'firebase/firestore';
 import { formatEgp } from '../../config/storeConfig';
-import { useStore } from '../../context/StoreContext';
+import { DeveloperTab, useStore } from '../../context/StoreContext';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../../data/storeCatalog';
 import { storeRepository } from '../../services/storeRepository';
 import {
@@ -33,6 +39,9 @@ import {
   OrderStatus,
   orderStatusFromKey,
   paymentMethodDisplayLabel,
+  RedemptionRequest,
+  RedemptionStatus,
+  redemptionStatusFromKey,
   RemoteCatalogItem,
   ReplacementStatus,
   replacementStatusFromKey,
@@ -41,10 +50,12 @@ import {
   SupportTicket,
   TicketStatus,
   ticketStatusFromKey,
+  UserProfile,
   WarrantyReplacementRequest
 } from '../../types/store';
 import {
   OrderStatusChip,
+  RedemptionStatusChip,
   StoreCatalogImage,
   TicketStatusChip,
   WarrantyStatusChip
@@ -60,15 +71,6 @@ import {
   DeveloperSettingsTab,
   DeveloperUiImagesTab
 } from './DeveloperMarketingAndUiTabs';
-
-type DevTab =
-  | 'tickets'
-  | 'orders'
-  | 'warranty'
-  | 'catalog'
-  | 'marketing'
-  | 'ui_images'
-  | 'settings';
 
 function formatDevTimestamp(ts?: Timestamp | null): string {
   if (!ts) return '';
@@ -113,10 +115,14 @@ export const DeveloperStudioScreen: React.FC = () => {
     adminOrders,
     adminTickets,
     adminWarrantyRequests,
+    adminUsers,
+    adminRedemptionRequests,
     games,
     remoteCatalogItems,
     storeSettings,
     storePromos,
+    promoCodesV2,
+    rewards,
     storeAnnouncements,
     uiSlots,
     openTicketChat,
@@ -125,7 +131,7 @@ export const DeveloperStudioScreen: React.FC = () => {
 
   if (!developerStudioOpen || !isAdminUser) return null;
 
-  const tabs: Array<{ id: DevTab; label: string; badge?: number }> = [
+  const tabs: Array<{ id: DeveloperTab; label: string; badge?: number }> = [
     {
       id: 'tickets',
       label: 'التذاكر',
@@ -140,12 +146,22 @@ export const DeveloperStudioScreen: React.FC = () => {
       ).length
     },
     {
+      id: 'users',
+      label: 'المستخدمون والنقاط',
+      badge: adminUsers.filter((u) => Boolean(u.referredBy?.trim()) && !u.referralRewarded).length
+    },
+    {
+      id: 'redemptions',
+      label: 'طلبات الاسترداد',
+      badge: adminRedemptionRequests.filter((r) => r.status === RedemptionStatus.PENDING).length
+    },
+    {
       id: 'warranty',
       label: 'طلبات الضمان',
       badge: adminWarrantyRequests.filter((w) => w.status === ReplacementStatus.PENDING).length
     },
     { id: 'catalog', label: 'المنتجات والألعاب' },
-    { id: 'marketing', label: 'العروض والإحصائيات' },
+    { id: 'marketing', label: 'العروض والمكافآت' },
     { id: 'ui_images', label: 'صور الواجهة' },
     { id: 'settings', label: 'الإعدادات والأقسام' }
   ];
@@ -168,9 +184,9 @@ export const DeveloperStudioScreen: React.FC = () => {
             <Wrench className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-sm sm:text-base font-black">استوديو المطور — 4R</h2>
+            <h2 className="text-sm sm:text-base font-black">استوديو المطور — 4R ONLINE</h2>
             <p className="text-[11px] text-[var(--text-muted)]">
-              إدارة الطلبات، التذاكر، الضمان، الكتالوج المباشر، وإعدادات المتجر
+              إدارة الطلبات، المستخدمين والنقاط، المكافآت، التذاكر، الكتالوج، وإعدادات المتجر
             </p>
           </div>
         </div>
@@ -255,17 +271,68 @@ export const DeveloperStudioScreen: React.FC = () => {
                     o.userId,
                     o.id,
                     nextStatus,
-                    verified
+                    verified,
+                    Boolean(o.isTopLevelOrder)
                   );
                   showMessage(msg);
                 }}
                 onDeleteOrder={async (o) => {
-                  await storeRepository.deleteOrderAdmin(o.userId, o.id);
+                  await storeRepository.deleteOrderAdmin(
+                    o.userId,
+                    o.id,
+                    Boolean(o.isTopLevelOrder)
+                  );
                   showMessage(`تم حذف الطلب ${o.orderNumber}`);
                 }}
                 onDeleteAllOrders={async (list) => {
                   await storeRepository.deleteAllOrdersAdmin(list);
                   showMessage('تم حذف جميع الطلبات');
+                }}
+              />
+            )}
+
+            {activeDevTab === 'users' && (
+              <DeveloperUsersTab
+                users={adminUsers}
+                onCopyText={handleCopyText}
+                onAdjustPoints={async (user, nextPoints) => {
+                  await storeRepository.adjustUserPointsAdmin(user.uid, nextPoints);
+                  showMessage(`تم تحديث رصيد ${user.name} إلى ${Math.max(0, nextPoints)} نقطة`);
+                }}
+                onGrantReferralReward={async (invited, inviter) => {
+                  await storeRepository.grantReferralRewardAdmin(invited, inviter);
+                  showMessage(
+                    `تم تفعيل مكافأة الدعوة! +30 لـ ${inviter.name} و +20 لـ ${invited.name}`
+                  );
+                }}
+              />
+            )}
+
+            {activeDevTab === 'redemptions' && (
+              <DeveloperRedemptionsTab
+                requests={adminRedemptionRequests}
+                onCopyText={handleCopyText}
+                onConfirmDelivery={async (req) => {
+                  const issuedCode = await storeRepository.updateRedemptionRequestAdmin(
+                    req,
+                    RedemptionStatus.COMPLETED
+                  );
+                  showMessage(
+                    issuedCode
+                      ? `تم تسليم المكافأة وإنشاء كود الخصم ${issuedCode}`
+                      : `تم تأكيد تسليم مكافأة ${req.userName} وخصم ${req.pointsDeducted} نقطة`
+                  );
+                }}
+                onReject={async (req) => {
+                  await storeRepository.updateRedemptionRequestAdmin(
+                    req,
+                    RedemptionStatus.REJECTED
+                  );
+                  showMessage('تم رفض طلب الاسترداد وإعادة النقاط المتاحة للعميل');
+                }}
+                onDelete={async (req) => {
+                  await storeRepository.deleteRedemptionRequestAdmin(req.id);
+                  showMessage('تم حذف سجل الاسترداد');
                 }}
               />
             )}
@@ -306,6 +373,8 @@ export const DeveloperStudioScreen: React.FC = () => {
                 warrantyRequests={adminWarrantyRequests}
                 remoteCatalogItems={remoteCatalogItems}
                 promos={storePromos}
+                promoCodesV2={promoCodesV2}
+                rewards={rewards}
                 announcements={storeAnnouncements}
                 games={games}
                 storeSettings={storeSettings}
@@ -324,6 +393,66 @@ export const DeveloperStudioScreen: React.FC = () => {
                 onDeletePromo={async (id) => {
                   await storeRepository.deletePromoCode(id);
                   showMessage('تم حذف البرومو كود');
+                }}
+                onSavePromoV2={async (promo) => {
+                  await storeRepository.savePromoCodeV2Admin(promo);
+                  showMessage(`تم حفظ الكود ${promo.code}`);
+                }}
+                onDeletePromoV2={async (code) => {
+                  await storeRepository.deletePromoCodeV2Admin(code);
+                  showMessage(`تم حذف الكود ${code}`);
+                }}
+                onSaveReward={async (id, reward) => {
+                  await storeRepository.saveRewardAdmin(id, reward);
+                  showMessage('تم حفظ المكافأة بنجاح');
+                }}
+                onDeleteReward={async (id) => {
+                  await storeRepository.deleteRewardAdmin(id);
+                  showMessage('تم حذف المكافأة');
+                }}
+                onSeedDefaultRewards={async () => {
+                  const defaults = [
+                    {
+                      id: 'rw_hydrogel',
+                      title: 'اسكرينة هيدروجيل أصلية مجانية',
+                      description: 'حماية كاملة للشاشة بالتركيب المجاني عند طلبك القادم',
+                      requiredPoints: 100,
+                      type: 'free_item' as const,
+                      discountPercent: 0,
+                      isActive: true
+                    },
+                    {
+                      id: 'rw_cable',
+                      title: 'كابل شحن سريع مجاني',
+                      description: 'كابل شحن عالي التحمل (Type-C أو iPhone) هدية مجانية',
+                      requiredPoints: 180,
+                      type: 'free_item' as const,
+                      discountPercent: 0,
+                      isActive: true
+                    },
+                    {
+                      id: 'rw_promo_20',
+                      title: 'برومو كود خصم 20%',
+                      description: 'كود خصم شخصي بنسبة 20% على أي منتج أو شحن لعبة',
+                      requiredPoints: 80,
+                      type: 'promo_code' as const,
+                      discountPercent: 20,
+                      isActive: true
+                    },
+                    {
+                      id: 'rw_promo_50',
+                      title: 'برومو كود خصم 50% VIP',
+                      description: 'أقوى خصم بنسبة 50% لمرة واحدة على طلبك القادم',
+                      requiredPoints: 220,
+                      type: 'promo_code' as const,
+                      discountPercent: 50,
+                      isActive: true
+                    }
+                  ];
+                  for (const rw of defaults) {
+                    await storeRepository.saveRewardAdmin(rw.id, rw);
+                  }
+                  showMessage('تمت إضافة باقة المكافآت المقترحة بنجاح');
                 }}
                 onSaveAnnouncement={async (id, ann, isEdit) => {
                   await storeRepository.saveAnnouncement(id, ann, isEdit);
@@ -654,10 +783,12 @@ const DeveloperOrdersTab: React.FC<{
       return (
         o.orderNumber.toLowerCase().includes(q) ||
         o.itemsSummary.toLowerCase().includes(q) ||
+        (o.userName ?? '').toLowerCase().includes(q) ||
         (o.customerEmail ?? '').toLowerCase().includes(q) ||
         (o.payerPhone ?? '').toLowerCase().includes(q) ||
         (o.phone ?? '').toLowerCase().includes(q) ||
         (o.recipientName ?? '').toLowerCase().includes(q) ||
+        (o.appliedPromoCode ?? '').toLowerCase().includes(q) ||
         (o.topUpDetails ?? '').toLowerCase().includes(q)
       );
     });
@@ -787,8 +918,26 @@ const DeveloperOrdersTab: React.FC<{
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                  {order.userName && (
+                    <span className="font-extrabold text-[var(--text-main)]">الاسم: {order.userName}</span>
+                  )}
                   {order.customerEmail && (
-                    <span className="text-[var(--primary)] font-bold">العميل: {order.customerEmail}</span>
+                    <span className="text-[var(--primary)] font-bold">الإيميل: {order.customerEmail}</span>
+                  )}
+                  {order.phone && (
+                    <button
+                      type="button"
+                      onClick={() => void onCopyText(order.phone ?? '', 'هاتف العميل')}
+                      className="inline-flex items-center gap-1 text-emerald-400 font-bold hover:underline cursor-pointer"
+                    >
+                      <span>الهاتف: {order.phone}</span>
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  )}
+                  {order.isTopLevelOrder && (
+                    <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                      طلب تطبيق الأندرويد
+                    </span>
                   )}
                   {createdLabel && <span>التاريخ: {createdLabel}</span>}
                   <span>عدد القطع: {order.itemsCount}</span>
@@ -798,6 +947,12 @@ const DeveloperOrdersTab: React.FC<{
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
                   <span>المجموع: {formatEgp(order.subtotal)}</span>
+                  {order.appliedPromoCode && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 font-bold">
+                      <Tag className="w-3 h-3" />
+                      كود: {order.appliedPromoCode}
+                    </span>
+                  )}
                   {order.discount > 0 && (
                     <span className="text-emerald-400">الخصم: -{formatEgp(order.discount)}</span>
                   )}
@@ -986,6 +1141,388 @@ const DeveloperOrdersTab: React.FC<{
               </button>
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const DeveloperUsersTab: React.FC<{
+  users: UserProfile[];
+  onCopyText: (text: string, label: string) => Promise<void>;
+  onAdjustPoints: (user: UserProfile, nextPoints: number) => Promise<void>;
+  onGrantReferralReward: (invited: UserProfile, inviter: UserProfile) => Promise<void>;
+}> = ({ users, onCopyText, onAdjustPoints, onGrantReferralReward }) => {
+  const [search, setSearch] = useState('');
+  const [customPointsDraft, setCustomPointsDraft] = useState<Record<string, string>>({});
+
+  const usersByRefCode = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    users.forEach((u) => {
+      if (u.referralCode?.trim()) {
+        map.set(u.referralCode.trim().toUpperCase(), u);
+      }
+    });
+    return map;
+  }, [users]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.phone.toLowerCase().includes(q) ||
+        u.referralCode.toLowerCase().includes(q) ||
+        (u.referredBy ?? '').toLowerCase().includes(q)
+    );
+  }, [users, search]);
+
+  const pendingReferralCount = useMemo(
+    () => users.filter((u) => Boolean(u.referredBy?.trim()) && !u.referralRewarded).length,
+    [users]
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3 text-center">
+          <p className="text-lg font-black text-[var(--primary)]">{users.length}</p>
+          <p className="text-[11px] font-bold text-[var(--text-muted)]">إجمالي المستخدمين</p>
+        </div>
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3 text-center">
+          <p className="text-lg font-black text-amber-400">
+            {users.reduce((acc, u) => acc + u.points, 0)}
+          </p>
+          <p className="text-[11px] font-bold text-[var(--text-muted)]">مجموع النقاط</p>
+        </div>
+        <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3 text-center">
+          <p className="text-lg font-black text-emerald-400">{pendingReferralCount}</p>
+          <p className="text-[11px] font-bold text-[var(--text-muted)]">دعوات بانتظار التفعيل</p>
+        </div>
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="ابحث بالاسم، الإيميل، رقم الهاتف، أو كود الدعوة..."
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-3 py-2.5 text-xs"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
+          لا يوجد مستخدمون مطابقون للبحث.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map((user) => {
+            const refByClean = user.referredBy?.trim().toUpperCase() || '';
+            const inviter = refByClean ? usersByRefCode.get(refByClean) : undefined;
+            const canGrantReferral =
+              Boolean(inviter) &&
+              inviter?.uid !== user.uid &&
+              !user.referralRewarded;
+
+            return (
+              <div
+                key={user.uid}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Users className="w-4 h-4 text-[var(--primary)]" />
+                      <span className="text-sm font-black">{user.name}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          user.role === 'admin'
+                            ? 'bg-indigo-500/20 text-indigo-300'
+                            : 'bg-slate-500/20 text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {user.role === 'admin' ? 'أدمن' : 'عميل'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--primary)] break-all">{user.email}</p>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                      {user.phone ? (
+                        <button
+                          type="button"
+                          onClick={() => void onCopyText(user.phone, 'رقم الهاتف')}
+                          className="inline-flex items-center gap-1 text-emerald-400 font-bold cursor-pointer"
+                        >
+                          <span>هاتف: {user.phone}</span>
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      ) : (
+                        <span>بدون رقم هاتف</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void onCopyText(user.referralCode, 'كود الدعوة')}
+                        className="inline-flex items-center gap-1 font-bold text-[var(--text-main)] cursor-pointer"
+                      >
+                        <span>كود الدعوة: {user.referralCode}</span>
+                        <Copy className="w-3 h-3" />
+                      </button>
+                      {refByClean && (
+                        <span className="text-amber-400 font-bold">
+                          مدعو بكود: {refByClean}
+                          {user.referralRewarded ? ' (تمت المكافأة)' : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-amber-500/15 border border-amber-400/30 px-3 py-1.5 text-center shrink-0">
+                    <p className="text-base font-black text-amber-400">{user.points}</p>
+                    <p className="text-[10px] font-bold text-amber-300">نقطة</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-color)]/60">
+                  <button
+                    type="button"
+                    onClick={() => void onAdjustPoints(user, user.points + 10)}
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-extrabold cursor-pointer"
+                  >
+                    +10
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onAdjustPoints(user, user.points + 25)}
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-extrabold cursor-pointer"
+                  >
+                    +25
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onAdjustPoints(user, Math.max(0, user.points - 10))}
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-extrabold cursor-pointer"
+                  >
+                    -10
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onAdjustPoints(user, Math.max(0, user.points - 25))}
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-extrabold cursor-pointer"
+                  >
+                    -25
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      value={customPointsDraft[user.uid] ?? ''}
+                      onChange={(e) =>
+                        setCustomPointsDraft((prev) => ({ ...prev, [user.uid]: e.target.value }))
+                      }
+                      placeholder="رصيد مخصص"
+                      className="w-24 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = Number(customPointsDraft[user.uid]);
+                        if (!Number.isFinite(val) || val < 0) return;
+                        void onAdjustPoints(user, val);
+                        setCustomPointsDraft((prev) => ({ ...prev, [user.uid]: '' }));
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold cursor-pointer"
+                    >
+                      تعيين
+                    </button>
+                  </div>
+
+                  {canGrantReferral && inviter && (
+                    <button
+                      type="button"
+                      onClick={() => void onGrantReferralReward(user, inviter)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold hover:bg-amber-400 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      تفعيل مكافأة الدعوة (+30 لـ {inviter.name} / +20 للعميل)
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const DeveloperRedemptionsTab: React.FC<{
+  requests: RedemptionRequest[];
+  onCopyText: (text: string, label: string) => Promise<void>;
+  onConfirmDelivery: (req: RedemptionRequest) => Promise<void>;
+  onReject: (req: RedemptionRequest) => Promise<void>;
+  onDelete: (req: RedemptionRequest) => Promise<void>;
+}> = ({ requests, onCopyText, onConfirmDelivery, onReject, onDelete }) => {
+  const [filter, setFilter] = useState<'pending' | 'completed' | 'rejected' | 'all'>('pending');
+  const [search, setSearch] = useState('');
+
+  const counts = useMemo(
+    () => ({
+      pending: requests.filter((r) => redemptionStatusFromKey(r.status) === RedemptionStatus.PENDING).length,
+      completed: requests.filter((r) => redemptionStatusFromKey(r.status) === RedemptionStatus.COMPLETED).length,
+      rejected: requests.filter((r) => redemptionStatusFromKey(r.status) === RedemptionStatus.REJECTED).length,
+      all: requests.length
+    }),
+    [requests]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return requests.filter((r) => {
+      const st = redemptionStatusFromKey(r.status);
+      if (filter !== 'all' && st !== filter) return false;
+      if (!q) return true;
+      return (
+        r.userName.toLowerCase().includes(q) ||
+        r.userEmail.toLowerCase().includes(q) ||
+        (r.userPhone ?? '').toLowerCase().includes(q) ||
+        r.rewardTitle.toLowerCase().includes(q) ||
+        (r.generatedPromoCode ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [requests, filter, search]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'pending', label: `بانتظار التنفيذ (${counts.pending})` },
+          { id: 'completed', label: `مكتملة (${counts.completed})` },
+          { id: 'rejected', label: `مرفوضة (${counts.rejected})` },
+          { id: 'all', label: `الكل (${counts.all})` }
+        ].map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => setFilter(chip.id as typeof filter)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+              filter === chip.id
+                ? 'bg-[var(--primary)] text-slate-950 border-transparent'
+                : 'bg-[var(--bg-card)] border-[var(--border-color)]'
+            }`}
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-[var(--text-muted)] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="ابحث باسم العميل، الإيميل، الهاتف، الهدية، أو البرومو كود..."
+          className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-3 py-2 text-xs"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
+          لا توجد طلبات استرداد نقاط في هذا القسم.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map((req) => {
+            const st = redemptionStatusFromKey(req.status);
+            const isPending = st === RedemptionStatus.PENDING;
+            const timeLabel = formatDevTimestamp(req.timestamp);
+
+            return (
+              <div
+                key={req.id}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Gift className="w-4 h-4 text-amber-400" />
+                    <span className="text-sm font-black">{req.rewardTitle}</span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[11px] font-black">
+                      <Coins className="w-3 h-3" />
+                      {req.pointsDeducted} نقطة
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <RedemptionStatusChip statusKey={req.status} />
+                    <button
+                      type="button"
+                      onClick={() => void onDelete(req)}
+                      className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span className="font-bold text-[var(--text-main)]">العميل: {req.userName}</span>
+                  <span className="text-[var(--primary)]">{req.userEmail}</span>
+                  {req.userPhone && (
+                    <button
+                      type="button"
+                      onClick={() => void onCopyText(req.userPhone ?? '', 'رقم الهاتف')}
+                      className="inline-flex items-center gap-1 text-emerald-400 font-bold cursor-pointer"
+                    >
+                      <span>{req.userPhone}</span>
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  )}
+                  {timeLabel && <span>{timeLabel}</span>}
+                </div>
+
+                {req.generatedPromoCode && (
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 text-xs font-black">
+                      <Tag className="w-3.5 h-3.5" />
+                      كود الخصم: {req.generatedPromoCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void onCopyText(req.generatedPromoCode ?? '', 'كود الخصم')}
+                      className="text-[11px] font-bold text-[var(--primary)] cursor-pointer"
+                    >
+                      نسخ
+                    </button>
+                  </div>
+                )}
+
+                {isPending && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void onConfirmDelivery(req)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      تأكيد التسليم (خصم {req.pointsDeducted} نقطة)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onReject(req)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold hover:bg-rose-500/25 cursor-pointer"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      رفض وإرجاع النقاط
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

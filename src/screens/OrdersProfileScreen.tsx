@@ -3,11 +3,13 @@ import {
   BookmarkPlus,
   Check,
   CheckCircle2,
+  Coins,
   Copy,
   Download,
   Eye,
   EyeOff,
   Gamepad2,
+  Gift,
   Headphones,
   Heart,
   LogIn,
@@ -15,6 +17,7 @@ import {
   MessageSquare,
   Package,
   Plus,
+  Save,
   ShieldCheck,
   Trash2,
   User,
@@ -53,6 +56,10 @@ export const OrdersProfileScreen: React.FC = () => {
     authError,
     isAdminUser,
     storeSettings,
+    userProfile,
+    availablePoints,
+    setActiveTab,
+    updateUserProfileSelf,
     handleGoogleSignIn,
     handleSignOut,
     openDeveloperStudio,
@@ -82,6 +89,22 @@ export const OrdersProfileScreen: React.FC = () => {
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [copiedSafariUrl, setCopiedSafariUrl] = useState(false);
+
+  const [profileName, setProfileName] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [profileReferredBy, setProfileReferredBy] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (userProfile) {
+      setProfileName(userProfile.name || currentUser?.displayName || '');
+      setProfilePhone(userProfile.phone || '');
+      setProfileReferredBy(userProfile.referredBy || '');
+    } else if (currentUser) {
+      setProfileName(currentUser.displayName || '');
+    }
+  }, [userProfile, currentUser]);
 
   const androidDownloadUrl = normalizeAndroidAppUrl(storeSettings.androidAppUrl);
 
@@ -134,9 +157,9 @@ export const OrdersProfileScreen: React.FC = () => {
             <User className="w-10 h-10" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-xl font-black">حسابك وطلباتك في 4R</h2>
+            <h2 className="text-xl font-black">حسابك وطلباتك في 4R ONLINE</h2>
             <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-              سجّل دخولك بحساب Google لمتابعة طلباتك، حفظ معرفات الألعاب، فتح تذاكر الدعم، وتقديم طلبات الضمان. يظل حسابك محفوظاً تلقائياً حتى تسجّل الخروج بنفسك.
+              سجّل دخولك بحساب Google في 4R ONLINE لمتابعة طلباتك، استلام 25 نقطة ترحيبية، حفظ معرفات الألعاب، والتواصل مع خدمة العملاء.
             </p>
           </div>
           <button
@@ -242,9 +265,32 @@ export const OrdersProfileScreen: React.FC = () => {
           </div>
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-black truncate">
-              {currentUser?.displayName || 'عميل 4R'}
+              {userProfile?.name || currentUser?.displayName || 'عميل 4R ONLINE'}
             </h2>
             <p className="text-xs text-[var(--text-muted)] truncate">{currentUser?.email}</p>
+            <div className="flex flex-wrap items-center gap-2 mt-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('rewards')}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-500/15 text-amber-400 text-[11px] font-black hover:bg-amber-500/25 cursor-pointer"
+              >
+                <Coins className="w-3 h-3" />
+                <span>{availablePoints} نقطة</span>
+              </button>
+              {userProfile?.referralCode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(userProfile.referralCode);
+                    showMessage(`تم نسخ كود الدعوة: ${userProfile.referralCode}`);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-cyan-500/15 text-[var(--primary)] text-[11px] font-bold hover:bg-cyan-500/25 cursor-pointer"
+                >
+                  <span>كودك: {userProfile.referralCode}</span>
+                  <Copy className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -289,6 +335,102 @@ export const OrdersProfileScreen: React.FC = () => {
           >
             <LogOut className="w-4 h-4" />
             خروج
+          </button>
+        </div>
+      </section>
+
+      {/* Account Completion & Referral Input */}
+      <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <User className="w-4 h-4 text-[var(--primary)]" />
+            <h3 className="text-sm font-extrabold">بيانات الحساب وكود الدعوة</h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('rewards')}
+            className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-400 hover:underline cursor-pointer"
+          >
+            <Gift className="w-3.5 h-3.5" />
+            صفحة المكافآت والدعوة
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div>
+            <label className="text-[11px] font-bold text-[var(--text-muted)]">الاسم</label>
+            <input
+              type="text"
+              value={profileName}
+              onChange={(e) => {
+                setProfileName(e.target.value);
+                setProfileError(null);
+              }}
+              placeholder="اسمك الكامل"
+              maxLength={80}
+              className="mt-1 w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-xs sm:text-sm"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-bold text-[var(--text-muted)]">رقم الهاتف للتواصل</label>
+            <input
+              type="tel"
+              value={profilePhone}
+              onChange={(e) => {
+                setProfilePhone(e.target.value);
+                setProfileError(null);
+              }}
+              placeholder="01xxxxxxxxx"
+              maxLength={25}
+              className="mt-1 w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-xs sm:text-sm"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-bold text-[var(--text-muted)]">
+              كود دعوة صديق (اختياري)
+            </label>
+            <input
+              type="text"
+              value={profileReferredBy}
+              disabled={Boolean(userProfile?.referralRewarded)}
+              onChange={(e) => {
+                setProfileReferredBy(e.target.value.toUpperCase());
+                setProfileError(null);
+              }}
+              placeholder="مثال: 4R-XXXX"
+              maxLength={24}
+              className="mt-1 w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-xs sm:text-sm uppercase disabled:opacity-60"
+            />
+          </div>
+        </div>
+
+        {profileError && (
+          <p className="text-xs font-bold text-rose-400">{profileError}</p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-[var(--text-muted)]">
+            {userProfile?.referralRewarded
+              ? 'تم تفعيل مكافأة كود الدعوة لحسابك بنجاح.'
+              : 'يُربط رقم هاتفك واسمك تلقائياً مع طلبات المتجر واسترداد النقاط.'}
+          </p>
+          <button
+            type="button"
+            disabled={profileSaving}
+            onClick={async () => {
+              setProfileSaving(true);
+              const res = await updateUserProfileSelf({
+                name: profileName,
+                phone: profilePhone,
+                referredBy: userProfile?.referralRewarded ? undefined : profileReferredBy
+              });
+              setProfileSaving(false);
+              if (!res.ok) setProfileError(res.error ?? 'تعذر الحفظ');
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--primary)] text-slate-950 text-xs font-extrabold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {profileSaving ? 'جاري الحفظ...' : 'حفظ بيانات الحساب'}
           </button>
         </div>
       </section>

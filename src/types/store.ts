@@ -238,6 +238,10 @@ export interface StoreOrder {
   phone?: string | null;
   shippingAddress?: string | null;
   topUpDetails?: string | null;
+  userName?: string | null;
+  appliedPromoCode?: string | null;
+  orderType?: string | null;
+  isTopLevelOrder?: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -530,3 +534,117 @@ export interface WarrantyReplacementRequest {
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
+
+export type UserRole = 'user' | 'admin';
+
+export interface UserProfile {
+  uid: string;
+  name: string;
+  email: string;
+  phone: string;
+  points: number;
+  referralCode: string;
+  referredBy?: string | null;
+  role: UserRole;
+  referralRewarded?: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export type RewardType = 'free_item' | 'promo_code';
+
+export interface RewardItem {
+  id: string;
+  title: string;
+  description: string;
+  requiredPoints: number;
+  type: RewardType;
+  discountPercent: number;
+  isActive: boolean;
+  updatedAt?: Timestamp | null;
+}
+
+export enum RedemptionStatus {
+  PENDING = 'pending',
+  COMPLETED = 'completed',
+  REJECTED = 'rejected'
+}
+
+export const REDEMPTION_STATUS_LABELS: Record<RedemptionStatus, string> = {
+  [RedemptionStatus.PENDING]: 'قيد المراجعة والتنفيذ',
+  [RedemptionStatus.COMPLETED]: 'مكتمل • تم التسليم',
+  [RedemptionStatus.REJECTED]: 'مرفوض (تمت إعادة النقاط)'
+};
+
+export function redemptionStatusFromKey(raw: string): RedemptionStatus {
+  return (Object.values(RedemptionStatus) as string[]).includes(raw)
+    ? (raw as RedemptionStatus)
+    : RedemptionStatus.PENDING;
+}
+
+export interface RedemptionRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userPhone?: string | null;
+  rewardId?: string | null;
+  rewardTitle: string;
+  rewardType?: RewardType;
+  discountPercent?: number;
+  pointsDeducted: number;
+  generatedPromoCode?: string | null;
+  status: string;
+  timestamp?: Timestamp | null;
+}
+
+export interface PromoCodeV2 {
+  code: string;
+  discountPercent: number;
+  maxUses: number;
+  usedCount: number;
+  isActive: boolean;
+  assignedToUserId?: string | null;
+  updatedAt?: Timestamp | null;
+}
+
+export function promoCodeV2ToRule(promo: PromoCodeV2): PromoRule {
+  const cleanCode = promo.code.trim().toUpperCase();
+  const pct = Math.min(50, Math.max(1, Math.round(promo.discountPercent)));
+  return {
+    code: cleanCode,
+    percentDiscount: pct / 100,
+    fixedDiscountEgp: 0,
+    minOrderEgp: 0,
+    maxDiscountEgp: 500000,
+    descriptionAr: promo.assignedToUserId
+      ? `كود استرداد خاص — خصم ${pct}%`
+      : `خصم ${pct}%`
+  };
+}
+
+export function generateReferralCode(uid: string): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    const codeChar = uid.charCodeAt((i * 5) % Math.max(1, uid.length)) || 65;
+    const rand = Math.floor(Math.random() * chars.length);
+    suffix += chars[(codeChar + rand) % chars.length];
+  }
+  return `4R-${suffix}`;
+}
+
+export function generateRedeemedPromoCode(discountPercent: number): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let randPart = '';
+  for (let i = 0; i < 4; i++) {
+    randPart += chars[Math.floor(Math.random() * chars.length)];
+  }
+  const pct = Math.min(50, Math.max(5, Math.round(discountPercent)));
+  return `4R${pct}${randPart}`;
+}
+
+export function buildInviteShareMessage(referralCode: string, appDownloadUrl: string): string {
+  return `حمّل تطبيق 4R ONLINE دلوقتي لشحن الألعاب والإكسسوارات والصيانة بأفضل الأسعار، واستخدم كود الدعوة الخاص بي ${referralCode} عشان تاخد نقاط مجانية أول ما تسجل! رابط التحميل المباشر: ${appDownloadUrl}`;
+}
+

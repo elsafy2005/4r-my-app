@@ -5,6 +5,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   orderBy,
@@ -17,16 +18,24 @@ import {
   where,
   writeBatch
 } from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { StoreConfig } from '../config/storeConfig';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CartItem,
   CartItemType,
   DEFAULT_LIVE_STORE_SETTINGS,
   DeveloperAuthRecord,
+  generateRedeemedPromoCode,
+  generateReferralCode,
   LiveStoreSettings,
   OrderStatus,
   PaymentMethod,
+  PromoCodeV2,
+  RedemptionRequest,
+  RedemptionStatus,
   RemoteCatalogItem,
+  RewardItem,
   SavedGameAccount,
   StoreAnnouncement,
   StoreOrder,
@@ -35,6 +44,7 @@ import {
   TicketMessage,
   TicketSenderRole,
   TicketStatus,
+  UserProfile,
   WarrantyReplacementRequest
 } from '../types/store';
 
@@ -77,7 +87,9 @@ export const storeRepository = {
           storeNoticeBanner: typeof d.storeNoticeBanner === 'string' ? d.storeNoticeBanner : null,
           androidAppUrl:
             typeof d.androidAppUrl === 'string' && d.androidAppUrl.trim()
-              ? d.androidAppUrl
+              ? d.androidAppUrl.trim() === StoreConfig.LEGACY_ANDROID_APK_URL
+                ? StoreConfig.ANDROID_APK_URL
+                : d.androidAppUrl
               : DEFAULT_LIVE_STORE_SETTINGS.androidAppUrl,
           categoryLabels:
             d.categoryLabels && typeof d.categoryLabels === 'object' ? (d.categoryLabels as Record<string, string>) : {},
@@ -87,6 +99,67 @@ export const storeRepository = {
         });
       },
       (err) => handleFirestoreError(err, OperationType.GET, path)
+    );
+  },
+
+  observeAppConfigGeneral(onData: (appDownloadUrl: string | null) => void): Unsubscribe {
+    const path = 'app_config/general';
+    return onSnapshot(
+      doc(db, 'app_config', 'general'),
+      (snap) => {
+        if (!snap.exists()) {
+          onData(null);
+          return;
+        }
+        const raw = snap.data().appDownloadUrl;
+        if (typeof raw === 'string' && raw.trim()) {
+          onData(
+            raw.trim() === StoreConfig.LEGACY_ANDROID_APK_URL
+              ? StoreConfig.ANDROID_APK_URL
+              : raw.trim()
+          );
+        } else {
+          onData(null);
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, path)
+    );
+  },
+
+  observeRewards(onData: (rewards: RewardItem[]) => void): Unsubscribe {
+    const path = 'rewards';
+    return onSnapshot(
+      collection(db, path),
+      (snap) => {
+        const list: RewardItem[] = snap.docs
+          .map((docSnap) => mapRewardDoc(docSnap.id, docSnap.data()))
+          .sort((a, b) => a.requiredPoints - b.requiredPoints);
+        onData(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+  },
+
+  observePromoCodesV2(onData: (promos: PromoCodeV2[]) => void): Unsubscribe {
+    const path = 'promo_codes';
+    return onSnapshot(
+      collection(db, path),
+      (snap) => {
+        const list: PromoCodeV2[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            code: String(d.code ?? docSnap.id).toUpperCase(),
+            discountPercent: typeof d.discountPercent === 'number' ? d.discountPercent : 10,
+            maxUses: typeof d.maxUses === 'number' ? d.maxUses : 0,
+            usedCount: typeof d.usedCount === 'number' ? d.usedCount : 0,
+            isActive: d.isActive !== false,
+            assignedToUserId: d.assignedToUserId ? String(d.assignedToUserId) : null,
+            updatedAt: d.updatedAt as Timestamp | undefined
+          };
+        });
+        onData(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
     );
   },
 
@@ -222,7 +295,42 @@ export const storeRepository = {
     return onSnapshot(
       q,
       (snap) => {
-        const list: StoreOrder[] = snap.docs.map((docSnap) => mapOrderDoc(docSnap.id, docSnap.data()));
+        const list: StoreOrder[] = snap.docs.map((docSnap) =>
+          mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path)
+        );
+        onData(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+  },
+
+  observeUserProfile(uid: string, onData: (profile: UserProfile | null) => void): Unsubscribe {
+    const path = `users/${uid}`;
+    return onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (!snap.exists()) {
+          onData(null);
+          return;
+        }
+        onData(mapUserProfileDoc(snap.id, snap.data()));
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, path)
+    );
+  },
+
+  observeUserRedemptionRequests(
+    uid: string,
+    onData: (requests: RedemptionRequest[]) => void
+  ): Unsubscribe {
+    const path = 'redemption_requests';
+    const q = query(collection(db, path), where('userId', '==', uid));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((docSnap) => mapRedemptionDoc(docSnap.id, docSnap.data()))
+          .sort((a, b) => safeTimestampMs(b.timestamp) - safeTimestampMs(a.timestamp));
         onData(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, path)
@@ -357,8 +465,40 @@ export const storeRepository = {
     return onSnapshot(
       collectionGroup(db, 'orders'),
       (snap) => {
-        const list = snap.docs.map((docSnap) => mapOrderDoc(docSnap.id, docSnap.data()));
+        const list = snap.docs.map((docSnap) =>
+          mapOrderDoc(docSnap.id, docSnap.data(), docSnap.ref.path)
+        );
         list.sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
+        onData(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+  },
+
+  observeAllUsersAdmin(onData: (users: UserProfile[]) => void): Unsubscribe {
+    const path = 'users';
+    return onSnapshot(
+      collection(db, path),
+      (snap) => {
+        const list = snap.docs
+          .map((docSnap) => mapUserProfileDoc(docSnap.id, docSnap.data()))
+          .sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
+        onData(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, path)
+    );
+  },
+
+  observeAllRedemptionRequestsAdmin(
+    onData: (requests: RedemptionRequest[]) => void
+  ): Unsubscribe {
+    const path = 'redemption_requests';
+    return onSnapshot(
+      collection(db, path),
+      (snap) => {
+        const list = snap.docs
+          .map((docSnap) => mapRedemptionDoc(docSnap.id, docSnap.data()))
+          .sort((a, b) => safeTimestampMs(b.timestamp) - safeTimestampMs(a.timestamp));
         onData(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, path)
@@ -573,6 +713,98 @@ export const storeRepository = {
     }
   },
 
+  // --- User Profile & Loyalty ---
+  async ensureUserProfile(user: User, isAdmin: boolean): Promise<void> {
+    const path = `users/${user.uid}`;
+    const userRef = doc(db, 'users', user.uid);
+    try {
+      const snap = await getDoc(userRef);
+      if (!snap.exists()) {
+        const fallbackName =
+          user.displayName?.trim() ||
+          (user.email ? user.email.split('@')[0] : '') ||
+          'عميل 4R ONLINE';
+        await setDoc(userRef, {
+          uid: user.uid,
+          name: fallbackName.slice(0, 80),
+          email: (user.email || 'user@4ronline.app').slice(0, 120),
+          phone: '',
+          points: 25,
+          referralCode: generateReferralCode(user.uid),
+          role: isAdmin ? 'admin' : 'user',
+          referralRewarded: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      } else if (isAdmin && snap.data().role !== 'admin') {
+        await updateDoc(userRef, {
+          role: 'admin',
+          updatedAt: serverTimestamp()
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  },
+
+  async updateUserProfileSelf(params: {
+    uid: string;
+    name: string;
+    phone: string;
+    referredBy?: string | null;
+  }): Promise<void> {
+    const { uid, name, phone, referredBy } = params;
+    const path = `users/${uid}`;
+    const payload: Record<string, unknown> = {
+      name: name.trim().slice(0, 80),
+      phone: phone.trim().slice(0, 25),
+      updatedAt: serverTimestamp()
+    };
+    const cleanRef = referredBy?.trim().toUpperCase().slice(0, 24);
+    if (cleanRef !== undefined) {
+      payload.referredBy = cleanRef;
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  },
+
+  async createRedemptionRequest(params: {
+    user: UserProfile;
+    reward: RewardItem;
+  }): Promise<string> {
+    const { user, reward } = params;
+    const path = 'redemption_requests';
+    const generatedCode =
+      reward.type === 'promo_code'
+        ? generateRedeemedPromoCode(reward.discountPercent > 0 ? reward.discountPercent : 20)
+        : undefined;
+    const payload: Record<string, unknown> = {
+      userId: user.uid,
+      userName: (user.name || 'عميل 4R ONLINE').slice(0, 80),
+      userEmail: user.email.slice(0, 120),
+      userPhone: (user.phone || '').slice(0, 25),
+      rewardId: reward.id.slice(0, 128),
+      rewardTitle: reward.title.slice(0, 120),
+      rewardType: reward.type,
+      discountPercent: Math.min(50, Math.max(0, Math.round(reward.discountPercent))),
+      pointsDeducted: Math.max(1, Math.round(reward.requiredPoints)),
+      status: RedemptionStatus.PENDING,
+      timestamp: serverTimestamp()
+    };
+    if (generatedCode) {
+      payload.generatedPromoCode = generatedCode;
+    }
+    try {
+      const ref = await addDoc(collection(db, path), payload);
+      return ref.id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  },
+
   // --- Orders ---
   async submitOrderAndClearCart(params: {
     uid: string;
@@ -585,9 +817,11 @@ export const storeRepository = {
     payerPhone?: string | null;
     transferredAmount?: number | null;
     customerEmail?: string | null;
+    userName?: string | null;
     recipientName?: string | null;
     phone?: string | null;
     shippingAddress?: string | null;
+    appliedPromoCode?: string | null;
   }): Promise<string> {
     const {
       uid,
@@ -600,13 +834,18 @@ export const storeRepository = {
       payerPhone,
       transferredAmount,
       customerEmail,
+      userName,
       recipientName,
       phone,
-      shippingAddress
+      shippingAddress,
+      appliedPromoCode
     } = params;
 
     const orderNumber = `4R-${100000 + Math.floor(Math.random() * 900000)}`;
     const hasPhysicalItems = cartItems.some((c) => c.itemType === CartItemType.ACCESSORY);
+    const hasTopUpItems = cartItems.some((c) => c.itemType === CartItemType.TOPUP);
+    const orderType =
+      hasPhysicalItems && hasTopUpItems ? 'mixed' : hasTopUpItems ? 'topup' : 'product';
     const itemsSummary = cartItems
       .map((c) => (c.packageLabel ? `${c.title} (${c.packageLabel}) ×${c.quantity}` : `${c.title} ×${c.quantity}`))
       .join(' • ')
@@ -625,7 +864,7 @@ export const storeRepository = {
       orderNumber,
       status: initialStatus,
       paymentMethod,
-      itemsSummary: itemsSummary || 'طلب من متجر 4R',
+      itemsSummary: itemsSummary || 'طلب من متجر 4R ONLINE',
       itemsCount: Math.max(1, itemsCount),
       subtotal,
       discount,
@@ -633,6 +872,7 @@ export const storeRepository = {
       totalAmount,
       hasPhysicalItems,
       paymentVerified: false,
+      orderType,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
@@ -644,6 +884,8 @@ export const storeRepository = {
     }
     const optEmail = nonEmptyOrUndefined(customerEmail, 120);
     if (optEmail) orderPayload.customerEmail = optEmail;
+    const optUserName = nonEmptyOrUndefined(userName, 80);
+    if (optUserName) orderPayload.userName = optUserName;
     const optRecipient = nonEmptyOrUndefined(recipientName, 80);
     if (optRecipient) orderPayload.recipientName = optRecipient;
     const optPhone = nonEmptyOrUndefined(phone, 25);
@@ -652,6 +894,8 @@ export const storeRepository = {
     if (optAddr) orderPayload.shippingAddress = optAddr;
     const optTopUp = nonEmptyOrUndefined(topUpDetailsRaw, 200);
     if (optTopUp) orderPayload.topUpDetails = optTopUp;
+    const optPromo = nonEmptyOrUndefined(appliedPromoCode, 24);
+    if (optPromo) orderPayload.appliedPromoCode = optPromo;
 
     const orderColRef = collection(db, 'users', uid, 'orders');
     const newOrderRef = doc(orderColRef);
@@ -905,24 +1149,40 @@ export const storeRepository = {
     customerUid: string,
     orderId: string,
     newStatus: OrderStatus,
-    paymentVerified: boolean
+    paymentVerified: boolean,
+    isTopLevelOrder = false
   ): Promise<void> {
-    const path = `users/${customerUid}/orders/${orderId}`;
+    const path = isTopLevelOrder ? `orders/${orderId}` : `users/${customerUid}/orders/${orderId}`;
     try {
-      await updateDoc(doc(db, 'users', customerUid, 'orders', orderId), {
-        status: newStatus,
-        paymentVerified,
-        updatedAt: serverTimestamp()
-      });
+      if (isTopLevelOrder) {
+        await updateDoc(doc(db, 'orders', orderId), {
+          status: newStatus,
+          timestamp: serverTimestamp()
+        });
+      } else {
+        await updateDoc(doc(db, 'users', customerUid, 'orders', orderId), {
+          status: newStatus,
+          paymentVerified,
+          updatedAt: serverTimestamp()
+        });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
   },
 
-  async deleteOrderAdmin(customerUid: string, orderId: string): Promise<void> {
-    const path = `users/${customerUid}/orders/${orderId}`;
+  async deleteOrderAdmin(
+    customerUid: string,
+    orderId: string,
+    isTopLevelOrder = false
+  ): Promise<void> {
+    const path = isTopLevelOrder ? `orders/${orderId}` : `users/${customerUid}/orders/${orderId}`;
     try {
-      await deleteDoc(doc(db, 'users', customerUid, 'orders', orderId));
+      if (isTopLevelOrder) {
+        await deleteDoc(doc(db, 'orders', orderId));
+      } else {
+        await deleteDoc(doc(db, 'users', customerUid, 'orders', orderId));
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -935,7 +1195,10 @@ export const storeRepository = {
         const batch = writeBatch(db);
         const slice = orders.slice(i, i + chunkSize);
         slice.forEach((o) => {
-          if (o.userId && o.id) {
+          if (!o.id) return;
+          if (o.isTopLevelOrder) {
+            batch.delete(doc(db, 'orders', o.id));
+          } else if (o.userId) {
             batch.delete(doc(db, 'users', o.userId, 'orders', o.id));
           }
         });
@@ -943,6 +1206,165 @@ export const storeRepository = {
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, 'collectionGroup:orders');
+    }
+  },
+
+  async adjustUserPointsAdmin(uid: string, nextPoints: number): Promise<void> {
+    const path = `users/${uid}`;
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        points: Math.max(0, Math.min(1000000, Math.round(nextPoints))),
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  },
+
+  async grantReferralRewardAdmin(
+    invitedUser: UserProfile,
+    inviterUser: UserProfile
+  ): Promise<void> {
+    const path = `users/${invitedUser.uid}`;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', inviterUser.uid), {
+        points: Math.min(1000000, inviterUser.points + 30),
+        updatedAt: serverTimestamp()
+      });
+      batch.update(doc(db, 'users', invitedUser.uid), {
+        points: Math.min(1000000, invitedUser.points + 20),
+        referralRewarded: true,
+        updatedAt: serverTimestamp()
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  },
+
+  async updateRedemptionRequestAdmin(
+    req: RedemptionRequest,
+    nextStatus: RedemptionStatus.COMPLETED | RedemptionStatus.REJECTED
+  ): Promise<string | null> {
+    const path = `redemption_requests/${req.id}`;
+    try {
+      const batch = writeBatch(db);
+      let issuedCode: string | null = req.generatedPromoCode?.trim().toUpperCase() || null;
+
+      if (nextStatus === RedemptionStatus.COMPLETED) {
+        const userRef = doc(db, 'users', req.userId);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          const curPts = Number(userSnap.data().points ?? 0);
+          batch.update(userRef, {
+            points: Math.max(0, curPts - req.pointsDeducted),
+            updatedAt: serverTimestamp()
+          });
+        }
+
+        const isPromoReward = req.rewardType === 'promo_code' || (req.discountPercent ?? 0) > 0;
+        if (isPromoReward) {
+          const pct = Math.min(50, Math.max(5, Math.round(req.discountPercent || 20)));
+          if (!issuedCode) {
+            issuedCode = generateRedeemedPromoCode(pct);
+          }
+          batch.set(doc(db, 'promo_codes', issuedCode), {
+            code: issuedCode,
+            discountPercent: pct,
+            maxUses: 1,
+            usedCount: 0,
+            isActive: true,
+            assignedToUserId: req.userId,
+            updatedAt: serverTimestamp()
+          });
+        }
+
+        const reqUpdate: Record<string, unknown> = {
+          status: RedemptionStatus.COMPLETED,
+          timestamp: serverTimestamp()
+        };
+        if (issuedCode) reqUpdate.generatedPromoCode = issuedCode;
+        batch.update(doc(db, 'redemption_requests', req.id), reqUpdate);
+      } else {
+        batch.update(doc(db, 'redemption_requests', req.id), {
+          status: RedemptionStatus.REJECTED,
+          timestamp: serverTimestamp()
+        });
+      }
+
+      await batch.commit();
+      return issuedCode;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  },
+
+  async deleteRedemptionRequestAdmin(requestId: string): Promise<void> {
+    const path = `redemption_requests/${requestId}`;
+    try {
+      await deleteDoc(doc(db, 'redemption_requests', requestId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  },
+
+  async saveRewardAdmin(rewardId: string, reward: RewardItem): Promise<void> {
+    const path = `rewards/${rewardId}`;
+    try {
+      await setDoc(doc(db, 'rewards', rewardId), {
+        title: reward.title.trim().slice(0, 120),
+        description: reward.description.trim().slice(0, 500),
+        requiredPoints: Math.max(1, Math.min(1000000, Math.round(reward.requiredPoints))),
+        type: reward.type,
+        discountPercent:
+          reward.type === 'promo_code'
+            ? Math.min(50, Math.max(5, Math.round(reward.discountPercent)))
+            : 0,
+        isActive: reward.isActive !== false,
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  },
+
+  async deleteRewardAdmin(rewardId: string): Promise<void> {
+    const path = `rewards/${rewardId}`;
+    try {
+      await deleteDoc(doc(db, 'rewards', rewardId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  },
+
+  async savePromoCodeV2Admin(promo: PromoCodeV2): Promise<void> {
+    const cleanCode = promo.code.trim().toUpperCase().slice(0, 24);
+    const path = `promo_codes/${cleanCode}`;
+    const payload: Record<string, unknown> = {
+      code: cleanCode,
+      discountPercent: Math.min(50, Math.max(1, Math.round(promo.discountPercent))),
+      maxUses: Math.max(0, Math.round(promo.maxUses)),
+      usedCount: Math.max(0, Math.round(promo.usedCount)),
+      isActive: promo.isActive !== false,
+      updatedAt: serverTimestamp()
+    };
+    const optAssigned = nonEmptyOrUndefined(promo.assignedToUserId, 128);
+    if (optAssigned) payload.assignedToUserId = optAssigned;
+    try {
+      await setDoc(doc(db, 'promo_codes', cleanCode), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  },
+
+  async deletePromoCodeV2Admin(code: string): Promise<void> {
+    const cleanCode = code.trim().toUpperCase();
+    const path = `promo_codes/${cleanCode}`;
+    try {
+      await deleteDoc(doc(db, 'promo_codes', cleanCode));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
     }
   },
 
@@ -991,7 +1413,13 @@ export const storeRepository = {
     const optAndroidUrl = nonEmptyOrUndefined(settings.androidAppUrl, 500);
     if (optAndroidUrl) payload.androidAppUrl = optAndroidUrl;
     try {
-      await setDoc(doc(db, 'store_settings', 'main'), payload);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'store_settings', 'main'), payload);
+      batch.set(doc(db, 'app_config', 'general'), {
+        appDownloadUrl: optAndroidUrl || StoreConfig.ANDROID_APK_URL,
+        updatedAt: serverTimestamp()
+      });
+      await batch.commit();
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -1132,30 +1560,116 @@ export const storeRepository = {
   }
 };
 
-function mapOrderDoc(id: string, d: Record<string, unknown>): StoreOrder {
+function mapOrderDoc(
+  id: string,
+  d: Record<string, unknown>,
+  docPath = ''
+): StoreOrder {
+  const isTopLevelOrder = Boolean(docPath && !docPath.includes('/users/'));
+  const subtotal =
+    typeof d.subtotal === 'number'
+      ? d.subtotal
+      : typeof d.totalPrice === 'number'
+        ? d.totalPrice
+        : 0;
+  const discount =
+    typeof d.discount === 'number'
+      ? d.discount
+      : typeof d.discountAmount === 'number'
+        ? d.discountAmount
+        : 0;
+  const totalAmount =
+    typeof d.totalAmount === 'number'
+      ? d.totalAmount
+      : typeof d.finalPrice === 'number'
+        ? d.finalPrice
+        : subtotal;
+
   return {
     id,
     userId: String(d.userId ?? ''),
-    orderNumber: String(d.orderNumber ?? ''),
+    orderNumber: String(d.orderNumber ?? (isTopLevelOrder ? `APP-${id.slice(0, 6).toUpperCase()}` : '')),
     status: String(d.status ?? OrderStatus.AWAITING_PAYMENT_REVIEW),
     paymentMethod: String(d.paymentMethod ?? PaymentMethod.VODAFONE_CASH),
-    itemsSummary: String(d.itemsSummary ?? ''),
+    itemsSummary: String(d.itemsSummary ?? d.itemsDetails ?? ''),
     itemsCount: typeof d.itemsCount === 'number' ? d.itemsCount : 1,
-    subtotal: typeof d.subtotal === 'number' ? d.subtotal : 0,
-    discount: typeof d.discount === 'number' ? d.discount : 0,
+    subtotal,
+    discount,
     shippingFee: typeof d.shippingFee === 'number' ? d.shippingFee : 0,
-    totalAmount: typeof d.totalAmount === 'number' ? d.totalAmount : 0,
-    hasPhysicalItems: Boolean(d.hasPhysicalItems),
+    totalAmount,
+    hasPhysicalItems:
+      typeof d.hasPhysicalItems === 'boolean'
+        ? d.hasPhysicalItems
+        : d.orderType === 'product' || d.orderType === 'mixed',
     paymentVerified: Boolean(d.paymentVerified),
     payerPhone: d.payerPhone ? String(d.payerPhone) : null,
     transferredAmount: typeof d.transferredAmount === 'number' ? d.transferredAmount : null,
-    customerEmail: d.customerEmail ? String(d.customerEmail) : null,
-    recipientName: d.recipientName ? String(d.recipientName) : null,
-    phone: d.phone ? String(d.phone) : null,
+    customerEmail: d.customerEmail
+      ? String(d.customerEmail)
+      : d.userEmail
+        ? String(d.userEmail)
+        : null,
+    recipientName: d.recipientName
+      ? String(d.recipientName)
+      : d.userName
+        ? String(d.userName)
+        : null,
+    phone: d.phone ? String(d.phone) : d.userPhone ? String(d.userPhone) : null,
     shippingAddress: d.shippingAddress ? String(d.shippingAddress) : null,
     topUpDetails: d.topUpDetails ? String(d.topUpDetails) : null,
+    userName: d.userName ? String(d.userName) : null,
+    appliedPromoCode: d.appliedPromoCode ? String(d.appliedPromoCode) : null,
+    orderType: d.orderType ? String(d.orderType) : null,
+    isTopLevelOrder,
+    createdAt: (d.createdAt ?? d.timestamp) as Timestamp | undefined,
+    updatedAt: (d.updatedAt ?? d.timestamp) as Timestamp | undefined
+  };
+}
+
+function mapUserProfileDoc(uid: string, d: Record<string, unknown>): UserProfile {
+  return {
+    uid: String(d.uid ?? uid),
+    name: String(d.name ?? 'عميل 4R ONLINE'),
+    email: String(d.email ?? ''),
+    phone: String(d.phone ?? ''),
+    points: typeof d.points === 'number' ? d.points : 0,
+    referralCode: String(d.referralCode ?? generateReferralCode(uid)),
+    referredBy: d.referredBy ? String(d.referredBy) : null,
+    role: d.role === 'admin' ? 'admin' : 'user',
+    referralRewarded: Boolean(d.referralRewarded),
     createdAt: d.createdAt as Timestamp | undefined,
     updatedAt: d.updatedAt as Timestamp | undefined
+  };
+}
+
+function mapRewardDoc(id: string, d: Record<string, unknown>): RewardItem {
+  return {
+    id,
+    title: String(d.title ?? ''),
+    description: String(d.description ?? ''),
+    requiredPoints: typeof d.requiredPoints === 'number' ? d.requiredPoints : 100,
+    type: d.type === 'promo_code' ? 'promo_code' : 'free_item',
+    discountPercent: typeof d.discountPercent === 'number' ? d.discountPercent : 0,
+    isActive: d.isActive !== false,
+    updatedAt: d.updatedAt as Timestamp | undefined
+  };
+}
+
+function mapRedemptionDoc(id: string, d: Record<string, unknown>): RedemptionRequest {
+  return {
+    id,
+    userId: String(d.userId ?? ''),
+    userName: String(d.userName ?? ''),
+    userEmail: String(d.userEmail ?? ''),
+    userPhone: d.userPhone ? String(d.userPhone) : null,
+    rewardId: d.rewardId ? String(d.rewardId) : null,
+    rewardTitle: String(d.rewardTitle ?? ''),
+    rewardType: d.rewardType === 'promo_code' ? 'promo_code' : 'free_item',
+    discountPercent: typeof d.discountPercent === 'number' ? d.discountPercent : 0,
+    pointsDeducted: typeof d.pointsDeducted === 'number' ? d.pointsDeducted : 0,
+    generatedPromoCode: d.generatedPromoCode ? String(d.generatedPromoCode) : null,
+    status: String(d.status ?? RedemptionStatus.PENDING),
+    timestamp: d.timestamp as Timestamp | undefined
   };
 }
 

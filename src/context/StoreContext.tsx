@@ -17,7 +17,12 @@ import {
   PaymentMethod,
   ProductItem,
   promoCodeToRule,
+  PromoCodeV2,
+  promoCodeV2ToRule,
+  RedemptionRequest,
+  RedemptionStatus,
   RemoteCatalogItem,
+  RewardItem,
   SavedGameAccount,
   StoreAnnouncement,
   StoreCategory,
@@ -29,11 +34,22 @@ import {
   TicketSenderRole,
   TicketStatus,
   TopUpPackage,
+  UserProfile,
   WarrantyReplacementRequest
 } from '../types/store';
 import { generateSaltHex, sha256WithSaltHex } from '../utils/cryptoUtils';
 
-export type MainTab = 'store' | 'topup' | 'cart' | 'orders';
+export type MainTab = 'store' | 'topup' | 'rewards' | 'cart' | 'orders';
+export type DeveloperTab =
+  | 'tickets'
+  | 'orders'
+  | 'users'
+  | 'redemptions'
+  | 'warranty'
+  | 'catalog'
+  | 'marketing'
+  | 'ui_images'
+  | 'settings';
 
 const GUEST_CART_KEY = '4r_guest_cart_v1';
 const SEEN_ANNOUNCEMENTS_KEY = '4r_seen_announcements_v1';
@@ -59,9 +75,9 @@ interface StoreContextValue {
   setSelectedGameId: (id: string) => void;
 
   developerStudioOpen: boolean;
-  developerStudioTab: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings';
-  setDeveloperStudioTab: (tab: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings') => void;
-  openDeveloperStudio: (tab?: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings') => void;
+  developerStudioTab: DeveloperTab;
+  setDeveloperStudioTab: (tab: DeveloperTab) => void;
+  openDeveloperStudio: (tab?: DeveloperTab) => void;
   closeDeveloperStudio: () => void;
   announcementsSheetOpen: boolean;
   setAnnouncementsSheetOpen: (open: boolean) => void;
@@ -70,8 +86,11 @@ interface StoreContextValue {
   dismissGuestSignIn: () => void;
 
   storeSettings: LiveStoreSettings;
+  appDownloadUrl: string;
   remoteCatalogItems: RemoteCatalogItem[];
   storePromos: StorePromoCode[];
+  promoCodesV2: PromoCodeV2[];
+  rewards: RewardItem[];
   storeAnnouncements: StoreAnnouncement[];
   activeAnnouncements: StoreAnnouncement[];
   unreadAnnouncementsCount: number;
@@ -95,6 +114,11 @@ interface StoreContextValue {
   cartHasPhysicalItems: boolean;
   cartHasTopUpItems: boolean;
 
+  userProfile: UserProfile | null;
+  availablePoints: number;
+  pendingRedemptionPoints: number;
+  redemptionRequests: RedemptionRequest[];
+
   orders: StoreOrder[];
   savedAccounts: SavedGameAccount[];
   favoriteIds: Set<string>;
@@ -107,6 +131,8 @@ interface StoreContextValue {
   adminOrders: StoreOrder[];
   adminTickets: SupportTicket[];
   adminWarrantyRequests: WarrantyReplacementRequest[];
+  adminUsers: UserProfile[];
+  adminRedemptionRequests: RedemptionRequest[];
 
   activeTicketForChat: SupportTicket | null;
   activeTicketIsAdminMode: boolean;
@@ -120,6 +146,12 @@ interface StoreContextValue {
 
   handleGoogleSignIn: () => Promise<void>;
   handleSignOut: () => Promise<void>;
+  updateUserProfileSelf: (params: {
+    name: string;
+    phone: string;
+    referredBy?: string | null;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  redeemReward: (reward: RewardItem) => Promise<{ ok: boolean; error?: string }>;
 
   addAccessoryToCart: (product: ProductItem, quantity?: number) => Promise<void>;
   addFlashOfferToCart: (offer: FlashOfferDeal) => Promise<void>;
@@ -243,20 +275,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedGameId, setSelectedGameId] = useState<string>('pubg');
 
   const [developerStudioOpen, setDeveloperStudioOpen] = useState(false);
-  const [developerStudioTab, setDeveloperStudioTab] = useState<
-    'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings'
-  >('tickets');
+  const [developerStudioTab, setDeveloperStudioTab] = useState<DeveloperTab>('tickets');
   const [announcementsSheetOpen, setAnnouncementsSheetOpen] = useState(false);
   const [guestSignInReason, setGuestSignInReason] = useState<string | null>(null);
 
-  const [storeSettings, setStoreSettings] = useState<LiveStoreSettings>(DEFAULT_LIVE_STORE_SETTINGS);
+  const [storeSettingsRaw, setStoreSettingsRaw] = useState<LiveStoreSettings>(DEFAULT_LIVE_STORE_SETTINGS);
+  const [appConfigUrl, setAppConfigUrl] = useState<string | null>(null);
   const [remoteCatalogItems, setRemoteCatalogItems] = useState<RemoteCatalogItem[]>([]);
   const [storePromos, setStorePromos] = useState<StorePromoCode[]>([]);
+  const [promoCodesV2, setPromoCodesV2] = useState<PromoCodeV2[]>([]);
+  const [rewards, setRewards] = useState<RewardItem[]>([]);
   const [storeAnnouncements, setStoreAnnouncements] = useState<StoreAnnouncement[]>([]);
   const [seenAnnouncementIds, setSeenAnnouncementIds] = useState<Set<string>>(() => loadSeenAnnouncements());
 
   const [userCartItems, setUserCartItems] = useState<CartItem[]>([]);
   const [guestCartItems, setGuestCartItems] = useState<CartItem[]>(() => loadGuestCart());
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [redemptionRequests, setRedemptionRequests] = useState<RedemptionRequest[]>([]);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   const [savedAccounts, setSavedAccounts] = useState<SavedGameAccount[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
@@ -269,6 +304,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminOrders, setAdminOrders] = useState<StoreOrder[]>([]);
   const [adminTickets, setAdminTickets] = useState<SupportTicket[]>([]);
   const [adminWarrantyRequests, setAdminWarrantyRequests] = useState<WarrantyReplacementRequest[]>([]);
+  const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [adminRedemptionRequests, setAdminRedemptionRequests] = useState<RedemptionRequest[]>([]);
 
   const [activeTicketForChat, setActiveTicketForChat] = useState<SupportTicket | null>(null);
   const [activeTicketIsAdminMode, setActiveTicketIsAdminMode] = useState(false);
@@ -308,6 +345,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAuthReady(true);
 
       if (!user) {
+        setUserProfile(null);
+        setRedemptionRequests([]);
         setUserCartItems([]);
         setOrders([]);
         setSavedAccounts([]);
@@ -320,8 +359,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAdminOrders([]);
         setAdminTickets([]);
         setAdminWarrantyRequests([]);
+        setAdminUsers([]);
+        setAdminRedemptionRequests([]);
         return;
       }
+
+      const userIsAdmin = Boolean(
+        user.email && StoreConfig.ADMIN_EMAILS.has(user.email.toLowerCase())
+      );
+      void storeRepository.ensureUserProfile(user, userIsAdmin);
 
       // Migrate guest cart in background without blocking UI
       const pendingGuest = loadGuestCart();
@@ -357,14 +403,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Public listeners
   useEffect(() => {
-    const unsubSettings = storeRepository.observeStoreSettings(setStoreSettings);
+    const unsubSettings = storeRepository.observeStoreSettings(setStoreSettingsRaw);
+    const unsubAppConfig = storeRepository.observeAppConfigGeneral(setAppConfigUrl);
     const unsubCatalog = storeRepository.observeRemoteCatalog(setRemoteCatalogItems);
     const unsubPromos = storeRepository.observeStorePromos(setStorePromos);
+    const unsubPromosV2 = storeRepository.observePromoCodesV2(setPromoCodesV2);
+    const unsubRewards = storeRepository.observeRewards(setRewards);
     const unsubAnns = storeRepository.observeStoreAnnouncements(setStoreAnnouncements);
     return () => {
       unsubSettings();
+      unsubAppConfig();
       unsubCatalog();
       unsubPromos();
+      unsubPromosV2();
+      unsubRewards();
       unsubAnns();
     };
   }, []);
@@ -379,6 +431,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const u4 = storeRepository.observeFavoriteIds(uid, setFavoriteIds);
     const u5 = storeRepository.observeTickets(uid, setTickets);
     const u6 = storeRepository.observeWarrantyRequests(uid, setWarrantyRequests);
+    const u7 = storeRepository.observeUserProfile(uid, setUserProfile);
+    const u8 = storeRepository.observeUserRedemptionRequests(uid, setRedemptionRequests);
     return () => {
       u1();
       u2();
@@ -386,6 +440,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       u4();
       u5();
       u6();
+      u7();
+      u8();
     };
   }, [authReady, currentUser]);
 
@@ -401,12 +457,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const u1 = storeRepository.observeAllOrdersForAdmin(setAdminOrders);
     const u2 = storeRepository.observeAllTicketsForAdmin(setAdminTickets);
     const u3 = storeRepository.observeAllWarrantyRequestsForAdmin(setAdminWarrantyRequests);
+    const u4 = storeRepository.observeAllUsersAdmin(setAdminUsers);
+    const u5 = storeRepository.observeAllRedemptionRequestsAdmin(setAdminRedemptionRequests);
     return () => {
       u1();
       u2();
       u3();
+      u4();
+      u5();
     };
   }, [authReady, isAdminUser, isDeveloperUnlocked]);
+
+  const appDownloadUrl = useMemo(() => {
+    const candidate = appConfigUrl?.trim() || storeSettingsRaw.androidAppUrl?.trim();
+    return candidate || StoreConfig.ANDROID_APK_URL;
+  }, [appConfigUrl, storeSettingsRaw.androidAppUrl]);
+
+  const storeSettings = useMemo<LiveStoreSettings>(
+    () => ({
+      ...storeSettingsRaw,
+      androidAppUrl: appDownloadUrl
+    }),
+    [storeSettingsRaw, appDownloadUrl]
+  );
+
+  const pendingRedemptionPoints = useMemo(
+    () =>
+      redemptionRequests
+        .filter((r) => r.status === RedemptionStatus.PENDING)
+        .reduce((acc, r) => acc + r.pointsDeducted, 0),
+    [redemptionRequests]
+  );
+
+  const availablePoints = useMemo(() => {
+    if (!userProfile) return 0;
+    return Math.max(0, userProfile.points - pendingRedemptionPoints);
+  }, [userProfile, pendingRedemptionPoints]);
 
   // Active ticket chat messages listener
   useEffect(() => {
@@ -690,8 +776,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         map.set(rule.code, rule);
       }
     });
+    promoCodesV2.forEach((p) => {
+      const code = p.code.trim().toUpperCase();
+      const exhausted = p.maxUses > 0 && p.usedCount >= p.maxUses;
+      const ownedByOther = Boolean(
+        p.assignedToUserId && (!currentUser || p.assignedToUserId !== currentUser.uid)
+      );
+      if (!p.isActive || exhausted || ownedByOther) {
+        map.delete(code);
+      } else {
+        const rule = promoCodeV2ToRule(p);
+        map.set(rule.code, rule);
+      }
+    });
     return Array.from(map.values());
-  }, [storePromos]);
+  }, [storePromos, promoCodesV2, currentUser]);
 
   const activeAnnouncements = useMemo(
     () => storeAnnouncements.filter((a) => a.active),
@@ -778,7 +877,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       await signInWithGoogle();
       setGuestSignInReason(null);
       setAuthError(null);
-      showMessage('أهلاً بك في متجر 4R!');
+      showMessage('أهلاً بك في 4R ONLINE!');
     } catch (err) {
       const friendly = formatAuthErrorAr(err);
       if (friendly) {
@@ -796,6 +895,86 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setIsDeveloperUnlocked(false);
     showMessage('تم تسجيل الخروج بنجاح');
   }, [showMessage]);
+
+  const updateUserProfileSelf = useCallback(
+    async (params: {
+      name: string;
+      phone: string;
+      referredBy?: string | null;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) {
+        return { ok: false, error: 'يرجى تسجيل الدخول أولاً' };
+      }
+      const cleanName = params.name.trim();
+      const cleanPhone = params.phone.trim();
+      const cleanRef = params.referredBy?.trim().toUpperCase() || '';
+
+      if (cleanName.length < 2) {
+        return { ok: false, error: 'أدخل الاسم بشكل صحيح (حرفان على الأقل)' };
+      }
+      if (cleanPhone.length > 0 && (cleanPhone.length < 6 || cleanPhone.length > 25)) {
+        return { ok: false, error: 'أدخل رقم هاتف صحيح' };
+      }
+      if (
+        cleanRef &&
+        userProfile?.referralCode &&
+        cleanRef === userProfile.referralCode.trim().toUpperCase()
+      ) {
+        return { ok: false, error: 'لا يمكنك استخدام كود الدعوة الخاص بك' };
+      }
+
+      try {
+        await storeRepository.updateUserProfileSelf({
+          uid: currentUser.uid,
+          name: cleanName,
+          phone: cleanPhone,
+          referredBy: params.referredBy !== undefined ? cleanRef : undefined
+        });
+        showMessage('تم تحديث بيانات الحساب بنجاح');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر حفظ البيانات، حاول مرة أخرى' };
+      }
+    },
+    [currentUser, userProfile?.referralCode, showMessage]
+  );
+
+  const redeemReward = useCallback(
+    async (reward: RewardItem): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) {
+        promptGuestSignIn('سجّل دخولك أولاً لاسترداد النقاط والحصول على الهدايا وأكواد الخصم.');
+        return { ok: false, error: 'يرجى تسجيل الدخول أولاً' };
+      }
+      if (!userProfile) {
+        return { ok: false, error: 'جاري تحميل بيانات نقاطك، أعد المحاولة بعد لحظة' };
+      }
+      if (!reward.isActive) {
+        return { ok: false, error: 'هذه المكافأة غير متاحة حالياً' };
+      }
+      if (availablePoints < reward.requiredPoints) {
+        const missing = reward.requiredPoints - availablePoints;
+        return {
+          ok: false,
+          error: `رصيدك المتاح غير كافٍ — ينقصك ${missing} نقطة لاسترداد هذه المكافأة`
+        };
+      }
+      try {
+        await storeRepository.createRedemptionRequest({
+          user: userProfile,
+          reward
+        });
+        showMessage(
+          reward.type === 'promo_code'
+            ? 'تم إرسال طلب استبدال النقاط! سيصلك كود الخصم هنا فور مراجعة الإدارة.'
+            : 'تم إرسال طلب استرداد المكافأة للإدارة بنجاح!'
+        );
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر إرسال طلب الاسترداد، حاول مرة أخرى' };
+      }
+    },
+    [currentUser, userProfile, availablePoints, promptGuestSignIn, showMessage]
+  );
 
   const addAccessoryToCart = useCallback(
     async (product: ProductItem, quantity = 1) => {
@@ -1114,6 +1293,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       try {
+        const fallbackPhone = userProfile?.phone?.trim() || null;
         const orderNumber = await storeRepository.submitOrderAndClearCart({
           uid: currentUser.uid,
           cartItems,
@@ -1125,9 +1305,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           payerPhone: cleanPayerPhone,
           transferredAmount: parsedTransferred,
           customerEmail: currentUser.email,
+          userName: userProfile?.name || currentUser.displayName || null,
           recipientName: cartHasPhysicalItems ? recipientName.trim() : null,
-          phone: cartHasPhysicalItems ? StoreConfig.normalizeEgyptianPhone(phone) : null,
-          shippingAddress: cartHasPhysicalItems ? address.trim() : null
+          phone: cartHasPhysicalItems ? StoreConfig.normalizeEgyptianPhone(phone) : fallbackPhone,
+          shippingAddress: cartHasPhysicalItems ? address.trim() : null,
+          appliedPromoCode: appliedPromoRule?.code ?? null
         });
         setAppliedPromoCode(null);
         showMessage(`تم إرسال طلبك ${orderNumber} بنجاح!`);
@@ -1138,6 +1320,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [
       currentUser,
+      userProfile?.name,
+      userProfile?.phone,
       cartItems,
       cartHasTopUpItems,
       cartHasPhysicalItems,
@@ -1145,6 +1329,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       promoDiscount,
       shippingFee,
       cartTotal,
+      appliedPromoRule?.code,
       promptGuestSignIn,
       showMessage
     ]
@@ -1281,7 +1466,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const openDeveloperStudio = useCallback(
-    (tab?: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings') => {
+    (tab?: DeveloperTab) => {
       if (!isAdminUser) return;
       if (tab) setDeveloperStudioTab(tab);
       setDeveloperStudioOpen(true);
@@ -1371,8 +1556,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       promptGuestSignIn,
       dismissGuestSignIn,
       storeSettings,
+      appDownloadUrl,
       remoteCatalogItems,
       storePromos,
+      promoCodesV2,
+      rewards,
       storeAnnouncements,
       activeAnnouncements,
       unreadAnnouncementsCount,
@@ -1393,6 +1581,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cartTotal,
       cartHasPhysicalItems,
       cartHasTopUpItems,
+      userProfile,
+      availablePoints,
+      pendingRedemptionPoints,
+      redemptionRequests,
       orders,
       savedAccounts,
       favoriteIds,
@@ -1404,6 +1596,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       adminOrders,
       adminTickets,
       adminWarrantyRequests,
+      adminUsers,
+      adminRedemptionRequests,
       activeTicketForChat,
       activeTicketIsAdminMode,
       activeTicketMessages,
@@ -1414,6 +1608,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearMessage,
       handleGoogleSignIn,
       handleSignOut,
+      updateUserProfileSelf,
+      redeemReward,
       addAccessoryToCart,
       addFlashOfferToCart,
       addTopUpToCart,
@@ -1457,8 +1653,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       promptGuestSignIn,
       dismissGuestSignIn,
       storeSettings,
+      appDownloadUrl,
       remoteCatalogItems,
       storePromos,
+      promoCodesV2,
+      rewards,
       storeAnnouncements,
       activeAnnouncements,
       unreadAnnouncementsCount,
@@ -1479,6 +1678,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cartTotal,
       cartHasPhysicalItems,
       cartHasTopUpItems,
+      userProfile,
+      availablePoints,
+      pendingRedemptionPoints,
+      redemptionRequests,
       orders,
       savedAccounts,
       favoriteIds,
@@ -1490,6 +1693,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       adminOrders,
       adminTickets,
       adminWarrantyRequests,
+      adminUsers,
+      adminRedemptionRequests,
       activeTicketForChat,
       activeTicketIsAdminMode,
       activeTicketMessages,
@@ -1500,6 +1705,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       clearMessage,
       handleGoogleSignIn,
       handleSignOut,
+      updateUserProfileSelf,
+      redeemReward,
       addAccessoryToCart,
       addFlashOfferToCart,
       addTopUpToCart,

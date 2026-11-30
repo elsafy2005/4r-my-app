@@ -1,19 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
   Bell,
+  Coins,
   Download,
   Edit3,
   Eye,
   EyeOff,
   Flame,
+  Gift,
   Image as ImageIcon,
   Lock,
+  Percent,
   Pin,
   Plus,
   RotateCcw,
   Save,
   Settings,
   Smartphone,
+  Sparkles,
   Tag,
   Trash2,
   TrendingUp
@@ -29,8 +33,10 @@ import {
   LiveStoreSettings,
   normalizeAndroidAppUrl,
   OrderStatus,
+  PromoCodeV2,
   RemoteCatalogItem,
   ReplacementStatus,
+  RewardItem,
   StoreAnnouncement,
   StoreCategory,
   StoreOrder,
@@ -45,7 +51,9 @@ import {
   AnnouncementEditorModal,
   ChangeDeveloperAuthModal,
   FlashOfferEditorModal,
-  PromoCodeEditorModal
+  PromoCodeEditorModal,
+  PromoCodeV2EditorModal,
+  RewardEditorModal
 } from './DeveloperDialogs';
 
 export const DeveloperMarketingTab: React.FC<{
@@ -54,6 +62,8 @@ export const DeveloperMarketingTab: React.FC<{
   warrantyRequests: WarrantyReplacementRequest[];
   remoteCatalogItems: RemoteCatalogItem[];
   promos: StorePromoCode[];
+  promoCodesV2: PromoCodeV2[];
+  rewards: RewardItem[];
   announcements: StoreAnnouncement[];
   games: GameTopUpTitle[];
   storeSettings: LiveStoreSettings;
@@ -61,6 +71,11 @@ export const DeveloperMarketingTab: React.FC<{
   onDeleteCatalogItem: (id: string) => Promise<void>;
   onSavePromo: (id: string, promo: StorePromoCode) => Promise<void>;
   onDeletePromo: (id: string) => Promise<void>;
+  onSavePromoV2: (promo: PromoCodeV2) => Promise<void>;
+  onDeletePromoV2: (code: string) => Promise<void>;
+  onSaveReward: (id: string, reward: RewardItem) => Promise<void>;
+  onDeleteReward: (id: string) => Promise<void>;
+  onSeedDefaultRewards: () => Promise<void>;
   onSaveAnnouncement: (id: string, ann: StoreAnnouncement, isEdit: boolean) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
 }> = ({
@@ -69,6 +84,8 @@ export const DeveloperMarketingTab: React.FC<{
   warrantyRequests,
   remoteCatalogItems,
   promos,
+  promoCodesV2,
+  rewards,
   announcements,
   games,
   storeSettings,
@@ -76,6 +93,11 @@ export const DeveloperMarketingTab: React.FC<{
   onDeleteCatalogItem,
   onSavePromo,
   onDeletePromo,
+  onSavePromoV2,
+  onDeletePromoV2,
+  onSaveReward,
+  onDeleteReward,
+  onSeedDefaultRewards,
   onSaveAnnouncement,
   onDeleteAnnouncement
 }) => {
@@ -84,6 +106,12 @@ export const DeveloperMarketingTab: React.FC<{
 
   const [editingPromo, setEditingPromo] = useState<StorePromoCode | null>(null);
   const [promoModalOpen, setPromoModalOpen] = useState(false);
+
+  const [editingPromoV2, setEditingPromoV2] = useState<PromoCodeV2 | null>(null);
+  const [promoV2ModalOpen, setPromoV2ModalOpen] = useState(false);
+
+  const [editingReward, setEditingReward] = useState<RewardItem | null>(null);
+  const [rewardModalOpen, setRewardModalOpen] = useState(false);
 
   const [editingAnn, setEditingAnn] = useState<StoreAnnouncement | null>(null);
   const [annModalOpen, setAnnModalOpen] = useState(false);
@@ -419,6 +447,195 @@ export const DeveloperMarketingTab: React.FC<{
         </div>
       </section>
 
+      {/* Loyalty Rewards (`rewards`) */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Gift className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-extrabold">مكافآت استرداد النقاط ({rewards.length})</h3>
+          </div>
+          <div className="flex items-center gap-2">
+            {rewards.length === 0 && (
+              <button
+                type="button"
+                onClick={() => void onSeedDefaultRewards()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-400 text-xs font-extrabold cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                إضافة الباقة المقترحة
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingReward(null);
+                setRewardModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              مكافأة جديدة
+            </button>
+          </div>
+        </div>
+
+        {rewards.length === 0 ? (
+          <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 text-xs text-[var(--text-muted)]">
+            لا توجد مكافآت نقاط مضافة بعد — أضف مكافأة أو استخدم «إضافة الباقة المقترحة».
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {rewards.map((rw) => (
+              <div
+                key={rw.id}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-black">{rw.title}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        rw.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                      }`}
+                    >
+                      {rw.isActive ? 'مفعّلة' : 'موقفة'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-black">
+                      <Coins className="w-3 h-3" />
+                      {rw.requiredPoints} نقطة
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-400 text-[10px] font-bold">
+                      {rw.type === 'promo_code' ? `برومو ${rw.discountPercent}%` : 'هدية / خدمة مجانية'}
+                    </span>
+                  </div>
+                  {rw.description && (
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">{rw.description}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title={rw.isActive ? 'إيقاف المكافأة' : 'تفعيل المكافأة'}
+                    onClick={() => void onSaveReward(rw.id, { ...rw, isActive: !rw.isActive })}
+                    className={`p-2 rounded-xl cursor-pointer ${
+                      rw.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/20 text-slate-400'
+                    }`}
+                  >
+                    {rw.isActive ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingReward(rw);
+                      setRewardModalOpen(true);
+                    }}
+                    className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteReward(rw.id)}
+                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Promo Codes V2 (`promo_codes`) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Percent className="w-4 h-4 text-cyan-400" />
+            <h3 className="text-sm font-extrabold">أكواد الخصم 4R ONLINE (5% - 50%) ({promoCodesV2.length})</h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingPromoV2(null);
+              setPromoV2ModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-cyan-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            إضافة كود (حتى 50%)
+          </button>
+        </div>
+
+        {promoCodesV2.length === 0 ? (
+          <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 text-xs text-[var(--text-muted)]">
+            لا توجد أكواد في promo_codes حالياً — أي كود يتم إنشاؤه من استبدال النقاط أو من هنا سيظهر تلقائياً.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {promoCodesV2.map((p) => (
+              <div
+                key={p.code}
+                className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-black text-cyan-400">{p.code}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        p.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+                      }`}
+                    >
+                      {p.isActive ? 'مفعّل' : 'متوقف'}
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-400">
+                      خصم {p.discountPercent}%
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      الاستخدام: {p.usedCount} / {p.maxUses === 0 ? 'مفتوح' : p.maxUses}
+                    </span>
+                    {p.assignedToUserId && (
+                      <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                        خاص بمستخدم
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    title={p.isActive ? 'إيقاف الكود' : 'تفعيل الكود'}
+                    onClick={() => void onSavePromoV2({ ...p, isActive: !p.isActive })}
+                    className={`p-2 rounded-xl cursor-pointer ${
+                      p.isActive ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/20 text-slate-400'
+                    }`}
+                  >
+                    {p.isActive ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPromoV2(p);
+                      setPromoV2ModalOpen(true);
+                    }}
+                    className="p-2 rounded-xl bg-[var(--bg-surface)] text-[var(--primary)] cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeletePromoV2(p.code)}
+                    className="p-2 rounded-xl bg-rose-500/15 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Announcements */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
@@ -561,6 +778,22 @@ export const DeveloperMarketingTab: React.FC<{
         existing={editingPromo}
         onClose={() => setPromoModalOpen(false)}
         onSave={onSavePromo}
+      />
+
+      <PromoCodeV2EditorModal
+        key={editingPromoV2?.code ?? (promoV2ModalOpen ? 'new-promo-v2' : 'closed-promo-v2')}
+        open={promoV2ModalOpen}
+        existing={editingPromoV2}
+        onClose={() => setPromoV2ModalOpen(false)}
+        onSave={onSavePromoV2}
+      />
+
+      <RewardEditorModal
+        key={editingReward?.id ?? (rewardModalOpen ? 'new-reward' : 'closed-reward')}
+        open={rewardModalOpen}
+        existing={editingReward}
+        onClose={() => setRewardModalOpen(false)}
+        onSave={onSaveReward}
       />
 
       <AnnouncementEditorModal

@@ -42,6 +42,11 @@ service cloud.firestore {
              (data[key] is string && data[key].size() >= 1 && data[key].size() <= maxLen);
     }
 
+    function isOptionalAnyString(data, key, maxLen) {
+      return !(key in data) ||
+             (data[key] is string && data[key].size() <= maxLen);
+    }
+
     // --- Validation Helpers ---
     function isValidCartItem(data) {
       return data.userId is string &&
@@ -105,6 +110,9 @@ service cloud.firestore {
              isOptionalString(data, 'phone', 25) &&
              isOptionalString(data, 'shippingAddress', 250) &&
              isOptionalString(data, 'topUpDetails', 200) &&
+             isOptionalString(data, 'userName', 80) &&
+             isOptionalString(data, 'appliedPromoCode', 24) &&
+             isOptionalString(data, 'orderType', 40) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -259,7 +267,8 @@ service cloud.firestore {
                          'shippingFee', 'totalAmount', 'hasPhysicalItems',
                          'paymentVerified', 'payerPhone', 'transferredAmount',
                          'customerEmail', 'recipientName', 'phone',
-                         'shippingAddress', 'topUpDetails', 'createdAt', 'updatedAt'
+                         'shippingAddress', 'topUpDetails', 'userName',
+                         'appliedPromoCode', 'orderType', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidOrder(incoming(), userId) &&
                        isValidOrderPaymentPayload(incoming());
@@ -659,6 +668,261 @@ service cloud.firestore {
                        ]) &&
                        incoming().createdAt == existing().createdAt &&
                        isValidStoreAnnouncement(incoming());
+    }
+
+    // --- 4R ONLINE Loyalty, Rewards, Promo Codes V2, Users & App Config ---
+    function isValidUserProfile(data, expectedUserId) {
+      return data.uid is string &&
+             data.uid == expectedUserId &&
+             data.uid.size() <= 128 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 80 &&
+             data.email is string &&
+             data.email.size() >= 3 &&
+             data.email.size() <= 120 &&
+             isOptionalAnyString(data, 'phone', 25) &&
+             data.points is int &&
+             data.points >= 0 &&
+             data.points <= 1000000 &&
+             data.referralCode is string &&
+             data.referralCode.size() >= 4 &&
+             data.referralCode.size() <= 16 &&
+             isOptionalAnyString(data, 'referredBy', 24) &&
+             data.role in ['user', 'admin'] &&
+             (!('referralRewarded' in data) || data.referralRewarded is bool) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow list: if isAdmin();
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow delete: if false;
+      allow create: if (isOwner(userId) || isAdmin()) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'uid', 'name', 'email', 'points', 'referralCode',
+                         'role', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'name', 'email', 'phone', 'points',
+                         'referralCode', 'referredBy', 'role', 'referralRewarded',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming(), userId) && (
+                         isAdmin() ||
+                         (incoming().role == 'user' &&
+                          incoming().points == 25 &&
+                          (!('referralRewarded' in incoming()) || incoming().referralRewarded == false))
+                       );
+      allow update: if isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email == existing().email &&
+                       incoming().referralCode == existing().referralCode &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'name', 'phone', 'referredBy', 'points', 'role', 'referralRewarded', 'updatedAt'
+                          ])) ||
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'name', 'phone', 'referredBy', 'updatedAt'
+                          ]))
+                       );
+    }
+
+    function isValidRewardItem(data) {
+      return data.title is string &&
+             data.title.size() >= 2 &&
+             data.title.size() <= 120 &&
+             data.description is string &&
+             data.description.size() <= 500 &&
+             data.requiredPoints is int &&
+             data.requiredPoints >= 1 &&
+             data.requiredPoints <= 1000000 &&
+             data.type in ['free_item', 'promo_code'] &&
+             data.discountPercent is int &&
+             data.discountPercent >= 0 &&
+             data.discountPercent <= 50 &&
+             data.isActive is bool &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /rewards/{rewardId} {
+      allow list: if true;
+      allow get: if isValidId(rewardId);
+      allow delete: if isAdmin() && isValidId(rewardId);
+      allow create, update: if isAdmin() &&
+                               isValidId(rewardId) &&
+                               incoming().keys().hasAll([
+                                 'title', 'description', 'requiredPoints',
+                                 'type', 'discountPercent', 'isActive', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'title', 'description', 'requiredPoints',
+                                 'type', 'discountPercent', 'isActive', 'updatedAt'
+                               ]) &&
+                               isValidRewardItem(incoming());
+    }
+
+    function isValidRedemptionRequest(data, expectedUserId) {
+      return data.userId is string &&
+             data.userId == expectedUserId &&
+             data.userId.size() <= 128 &&
+             data.userName is string &&
+             data.userName.size() >= 1 &&
+             data.userName.size() <= 80 &&
+             data.userEmail is string &&
+             data.userEmail.size() >= 3 &&
+             data.userEmail.size() <= 120 &&
+             isOptionalAnyString(data, 'userPhone', 25) &&
+             isOptionalAnyString(data, 'rewardId', 128) &&
+             data.rewardTitle is string &&
+             data.rewardTitle.size() >= 2 &&
+             data.rewardTitle.size() <= 120 &&
+             (!('rewardType' in data) || data.rewardType in ['free_item', 'promo_code']) &&
+             (!('discountPercent' in data) || (data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 50)) &&
+             data.pointsDeducted is int &&
+             data.pointsDeducted >= 1 &&
+             data.pointsDeducted <= 1000000 &&
+             isOptionalAnyString(data, 'generatedPromoCode', 24) &&
+             data.status in ['pending', 'completed', 'rejected'] &&
+             data.timestamp is timestamp &&
+             data.timestamp <= request.time;
+    }
+
+    match /redemption_requests/{requestId} {
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow get: if isValidId(requestId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow delete: if isAdmin() && isValidId(requestId);
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'userName', 'userEmail',
+                         'rewardTitle', 'pointsDeducted', 'status', 'timestamp'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userName', 'userEmail', 'userPhone',
+                         'rewardId', 'rewardTitle', 'rewardType', 'discountPercent',
+                         'pointsDeducted', 'generatedPromoCode', 'status', 'timestamp'
+                       ]) &&
+                       isValidRedemptionRequest(incoming(), request.auth.uid) &&
+                       incoming().status == 'pending' &&
+                       exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.points >= incoming().pointsDeducted;
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidRedemptionRequest(incoming(), existing().userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().pointsDeducted == existing().pointsDeducted &&
+                       !(existing().status in ['completed', 'rejected']) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'generatedPromoCode', 'timestamp'
+                       ]);
+    }
+
+    function isValidPromoCodeV2(data) {
+      return data.code is string &&
+             data.code.size() >= 2 &&
+             data.code.size() <= 24 &&
+             data.discountPercent is int &&
+             data.discountPercent >= 1 &&
+             data.discountPercent <= 50 &&
+             data.maxUses is int &&
+             data.maxUses >= 0 &&
+             data.maxUses <= 1000000 &&
+             data.usedCount is int &&
+             data.usedCount >= 0 &&
+             data.usedCount <= 1000000 &&
+             data.isActive is bool &&
+             isOptionalAnyString(data, 'assignedToUserId', 128) &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /promo_codes/{code} {
+      allow list: if true;
+      allow get: if isValidId(code);
+      allow delete: if isAdmin() && isValidId(code);
+      allow create, update: if isAdmin() &&
+                               isValidId(code) &&
+                               incoming().keys().hasAll([
+                                 'code', 'discountPercent', 'maxUses',
+                                 'usedCount', 'isActive', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'code', 'discountPercent', 'maxUses',
+                                 'usedCount', 'isActive', 'assignedToUserId', 'updatedAt'
+                               ]) &&
+                               isValidPromoCodeV2(incoming());
+    }
+
+    match /app_config/general {
+      allow get: if true;
+      allow list, delete: if false;
+      allow create, update: if isAdmin() &&
+                               incoming().keys().hasAll(['appDownloadUrl', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['appDownloadUrl', 'updatedAt']) &&
+                               incoming().appDownloadUrl is string &&
+                               incoming().appDownloadUrl.size() >= 5 &&
+                               incoming().appDownloadUrl.size() <= 500 &&
+                               incoming().appDownloadUrl.matches('^(https?://|/).*') &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time;
+    }
+
+    function isValidTopLevelOrder(data, expectedUserId) {
+      return data.userId is string &&
+             data.userId == expectedUserId &&
+             data.userId.size() <= 128 &&
+             isOptionalAnyString(data, 'userName', 80) &&
+             data.userEmail is string &&
+             data.userEmail.size() >= 3 &&
+             data.userEmail.size() <= 120 &&
+             isOptionalAnyString(data, 'userPhone', 25) &&
+             isOptionalAnyString(data, 'orderType', 40) &&
+             data.itemsDetails is string &&
+             data.itemsDetails.size() >= 1 &&
+             data.itemsDetails.size() <= 500 &&
+             (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 500000)) &&
+             isOptionalAnyString(data, 'appliedPromoCode', 24) &&
+             (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000)) &&
+             data.finalPrice is number &&
+             data.finalPrice >= 0 &&
+             data.finalPrice <= 500000 &&
+             data.status in ['pending', 'processing', 'completed', 'cancelled', 'awaiting_payment_review'] &&
+             data.timestamp is timestamp &&
+             data.timestamp <= request.time;
+    }
+
+    match /orders/{orderId} {
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow delete: if isAdmin() && isValidId(orderId);
+      allow create: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'userEmail', 'itemsDetails', 'finalPrice', 'status', 'timestamp'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userName', 'userEmail', 'userPhone',
+                         'orderType', 'itemsDetails', 'totalPrice',
+                         'appliedPromoCode', 'discountAmount', 'finalPrice',
+                         'status', 'timestamp'
+                       ]) &&
+                       isValidTopLevelOrder(incoming(), request.auth.uid) &&
+                       incoming().status == 'pending';
+      allow update: if isAdmin() &&
+                       isValidId(orderId) &&
+                       isValidTopLevelOrder(incoming(), existing().userId) &&
+                       incoming().userId == existing().userId &&
+                       !(existing().status in ['completed', 'cancelled']) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'timestamp']);
     }
   }
 }
