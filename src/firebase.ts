@@ -24,25 +24,54 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-export const PRIMARY_FIRESTORE_DB_ID = firebaseConfig.firestoreDatabaseId;
+export const PRIMARY_FIRESTORE_DB_ID = firebaseConfig.firestoreDatabaseId || '(default)';
+export const SHARED_ANDROID_DB_ID = '(default)';
 
 function createFirestore(): Firestore {
+  const dbId = firebaseConfig.firestoreDatabaseId;
   try {
-    return initializeFirestore(
-      app,
-      {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager()
-        })
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
+    if (dbId && dbId !== '(default)') {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager()
+          })
+        },
+        dbId
+      );
+    }
+    return initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager()
+      })
+    });
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return dbId && dbId !== '(default)' ? getFirestore(app, dbId) : getFirestore(app);
+  }
+}
+
+function createDefaultFirestore(): Firestore | null {
+  if (!firebaseConfig.firestoreDatabaseId || firebaseConfig.firestoreDatabaseId === '(default)') {
+    return null;
+  }
+  try {
+    return initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager()
+      })
+    });
+  } catch {
+    try {
+      return getFirestore(app);
+    } catch {
+      return null;
+    }
   }
 }
 
 export const db = createFirestore();
+export const defaultDb: Firestore | null = createDefaultFirestore();
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
