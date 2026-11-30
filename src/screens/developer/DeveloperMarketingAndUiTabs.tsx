@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Coins,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -25,6 +26,7 @@ import {
 import { formatEgp, StoreConfig } from '../../config/storeConfig';
 import { STORE_ASSET_IMAGES } from '../../data/storeCatalog';
 import {
+  AdminSyncStatus,
   allStoreFilterEntries,
   ANNOUNCEMENT_KIND_LABELS,
   announcementKindFromKey,
@@ -81,6 +83,8 @@ export const DeveloperMarketingTab: React.FC<{
   onSaveAnnouncement: (id: string, ann: StoreAnnouncement, isEdit: boolean) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
   onNotifyError?: (msg: string) => void;
+  adminSyncStatus?: AdminSyncStatus;
+  onCopyText?: (text: string, label: string) => Promise<void>;
 }> = ({
   orders,
   tickets,
@@ -104,7 +108,9 @@ export const DeveloperMarketingTab: React.FC<{
   onSeedDefaultRewards,
   onSaveAnnouncement,
   onDeleteAnnouncement,
-  onNotifyError
+  onNotifyError,
+  adminSyncStatus,
+  onCopyText
 }) => {
   const [editingOffer, setEditingOffer] = useState<RemoteCatalogItem | null>(null);
   const [offerModalOpen, setOfferModalOpen] = useState(false);
@@ -859,6 +865,45 @@ export const DeveloperMarketingTab: React.FC<{
             <Plus className="w-3.5 h-3.5" />
             إرسال إشعار
           </button>
+        </div>
+
+        <div className="rounded-2xl bg-cyan-500/10 border border-cyan-500/25 p-3 space-y-2 text-[11px]">
+          <p className="font-bold text-cyan-300">
+            مزامنة الإشعارات مع تطبيق الأندرويد: يتم النشر في المجموعتين{' '}
+            <code className="px-1 py-0.5 rounded bg-black/30">store_announcements</code> و{' '}
+            <code className="px-1 py-0.5 rounded bg-black/30">notifications</code>
+            {adminSyncStatus?.bridgeActive && adminSyncStatus?.defaultDbReachable
+              ? ' (وعلى القاعدة الأساسية + الافتراضية default تلقائياً)'
+              : ''}
+            .
+          </p>
+          {adminSyncStatus && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--text-muted)]">
+              <span>
+                معرّف قاعدة البيانات الحالية:{' '}
+                <code className="text-[var(--text-main)] font-bold">
+                  {adminSyncStatus.primaryDbId}
+                </code>
+              </span>
+              {onCopyText && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onCopyText(adminSyncStatus.primaryDbId, 'معرّف قاعدة البيانات')
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[var(--primary)] font-bold cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  نسخ Database ID
+                </button>
+              )}
+            </div>
+          )}
+          {adminSyncStatus?.defaultDbError && (
+            <p className="text-amber-300 font-bold">
+              تنبيه الربط: {adminSyncStatus.defaultDbError}. تأكد أن تطبيق الأندرويد يقرأ من نفس معرّف القاعدة أعلاه (وإشعارات النظام والتطبيق مغلق تتطلب تفعيل FCM داخل التطبيق).
+            </p>
+          )}
         </div>
 
         <div className="space-y-2">

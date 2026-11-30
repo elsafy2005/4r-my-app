@@ -909,4 +909,77 @@ test("Admin deletes test orders; Warranty products & 1-year replacement enforce 
   );
 });
 
+test("Android user profile registration & cross-platform notifications: allows nullable/timestamp-optional Kotlin payloads while locking points & role", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = new Date(Date.now() - 5000);
 
+  // Android user creates profile without createdAt/updatedAt and with nullable fields + fcmToken
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      name: "Alice Android",
+      email: "alice@example.com",
+      phone: null,
+      points: 25,
+      referralCode: "4R-AL99",
+      referredBy: null,
+      role: "user",
+      fcmToken: "fcm_token_sample_123",
+      platform: "android",
+    })
+  );
+
+  // Client cannot self-escalate role or points
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      points: 9999,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      role: "admin",
+    })
+  );
+
+  // Admin can create and update broadcast /notifications without createdAt locking update
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("notif_1").set({
+      title: "عرض خاص",
+      message: "خصم 20% على شحن ببجي",
+      type: "offer",
+      isActive: true,
+      timestamp: Date.now(),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("notif_1").update({
+      isActive: false,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin can send direct notification to user and user can mark read
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("notifications").doc("direct_1").set({
+      userId: ALICE_UID,
+      title: "تحديث طلب",
+      message: "جاري شحن طلبك الآن",
+      type: "order_update",
+      senderName: "إدارة 4R ONLINE",
+      read: false,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("direct_1").update({
+      read: true,
+    })
+  );
+});

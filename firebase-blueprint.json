@@ -498,10 +498,14 @@
         "referredBy": { "type": "string" },
         "role": { "type": "string", "enum": ["user", "admin"] },
         "referralRewarded": { "type": "boolean" },
+        "fcmToken": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "platform": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "name", "email", "points", "referralCode", "role", "createdAt", "updatedAt"]
+      "required": ["uid", "name", "email", "points", "referralCode", "role"]
     },
     "RewardItem": {
       "title": "RewardItem",

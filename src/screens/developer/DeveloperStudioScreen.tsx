@@ -27,13 +27,14 @@ import {
   X,
   XCircle
 } from 'lucide-react';
-import { Timestamp } from 'firebase/firestore';
 import { formatEgp, StoreConfig } from '../../config/storeConfig';
 import { DeveloperTab, useStore } from '../../context/StoreContext';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../../data/storeCatalog';
 import { storeRepository } from '../../services/storeRepository';
 import {
+  AdminSyncStatus,
   allAccessoryCategoryEntries,
+  FirestoreLikeTimestamp,
   isCredentialTopUpGame,
   isGeneralSupportTicket,
   labelForCategoryKey,
@@ -51,6 +52,7 @@ import {
   SupportTicket,
   TicketStatus,
   ticketStatusFromKey,
+  toTimestampDate,
   UserProfile,
   WarrantyReplacementRequest
 } from '../../types/store';
@@ -75,10 +77,11 @@ import {
   DeveloperUiImagesTab
 } from './DeveloperMarketingAndUiTabs';
 
-function formatDevTimestamp(ts?: Timestamp | null): string {
-  if (!ts) return '';
+function formatDevTimestamp(ts?: FirestoreLikeTimestamp | null): string {
+  const d = toTimestampDate(ts);
+  if (!d) return '';
   try {
-    return ts.toDate().toLocaleString('ar-EG', {
+    return d.toLocaleString('ar-EG', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -121,6 +124,7 @@ export const DeveloperStudioScreen: React.FC = () => {
     adminWarrantyRequests,
     adminUsers,
     adminRedemptionRequests,
+    adminSyncStatus,
     games,
     remoteCatalogItems,
     storeSettings,
@@ -292,7 +296,8 @@ export const DeveloperStudioScreen: React.FC = () => {
                     o.id,
                     nextStatus,
                     verified,
-                    Boolean(o.isTopLevelOrder)
+                    Boolean(o.isTopLevelOrder),
+                    o.orderNumber
                   );
                   showMessage(msg);
                 }}
@@ -314,6 +319,7 @@ export const DeveloperStudioScreen: React.FC = () => {
             {activeDevTab === 'users' && (
               <DeveloperUsersTab
                 users={adminUsers}
+                syncStatus={adminSyncStatus}
                 onCopyText={handleCopyText}
                 onNotifyError={showMessage}
                 onMessageUser={(user) => setDirectMessageTarget(user)}
@@ -412,6 +418,8 @@ export const DeveloperStudioScreen: React.FC = () => {
                 games={games}
                 storeSettings={storeSettings}
                 onNotifyError={showMessage}
+                adminSyncStatus={adminSyncStatus}
+                onCopyText={handleCopyText}
                 onSaveFlashOffer={async (id, item) => {
                   await storeRepository.saveCatalogItem(id, item);
                   showMessage('تم حفظ العرض بنجاح');
@@ -981,6 +989,11 @@ const DeveloperOrdersTab: React.FC<{
                       طلب تطبيق الأندرويد
                     </span>
                   )}
+                  {order.sourceDb === 'default' && (
+                    <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px] font-bold">
+                      قاعدة الأندرويد (default)
+                    </span>
+                  )}
                   {createdLabel && <span>التاريخ: {createdLabel}</span>}
                   <span>عدد القطع: {order.itemsCount}</span>
                 </div>
@@ -1217,6 +1230,7 @@ const DeveloperOrdersTab: React.FC<{
 
 const DeveloperUsersTab: React.FC<{
   users: UserProfile[];
+  syncStatus: AdminSyncStatus;
   onCopyText: (text: string, label: string) => Promise<void>;
   onMessageUser: (user: UserProfile) => void;
   onAdjustPointsDelta: (user: UserProfile, delta: number) => Promise<void>;
@@ -1225,6 +1239,7 @@ const DeveloperUsersTab: React.FC<{
   onNotifyError: (msg: string) => void;
 }> = ({
   users,
+  syncStatus,
   onCopyText,
   onMessageUser,
   onAdjustPointsDelta,
@@ -1276,8 +1291,79 @@ const DeveloperUsersTab: React.FC<{
     [users]
   );
 
+  const kotlinDbSnippet = `FirebaseFirestore.getInstance(FirebaseApp.getInstance(), "${syncStatus.primaryDbId}")`;
+
   return (
     <div className="space-y-4">
+      <div className="rounded-2xl bg-indigo-500/10 border border-indigo-500/25 p-3.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-indigo-300">
+            حالة الربط مع تطبيق الأندرويد (4R ONLINE)
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+              syncStatus.defaultDbError
+                ? 'bg-amber-500/20 text-amber-300'
+                : syncStatus.defaultDbReachable
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-slate-500/20 text-[var(--text-muted)]'
+            }`}
+          >
+            {syncStatus.defaultDbError
+              ? 'جسر (default) مقيد بالصلاحيات'
+              : syncStatus.defaultDbReachable
+                ? `متصل بـ (default): ${syncStatus.defaultUsersCount} مستخدم`
+                : 'القاعدة الأساسية فقط'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+          <span>
+            القاعدة الأساسية: <code className="text-[var(--text-main)]">{syncStatus.primaryDbId}</code> ({syncStatus.primaryUsersCount} مستخدم)
+          </span>
+          <button
+            type="button"
+            onClick={() => void onCopyText(syncStatus.primaryDbId, 'معرّف قاعدة البيانات')}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-surface)] text-[var(--primary)] font-bold cursor-pointer"
+          >
+            <Copy className="w-3 h-3" />
+            نسخ Database ID
+          </button>
+        </div>
+
+        {Object.keys(syncStatus.listenerErrors).length > 0 && (
+          <div className="rounded-xl bg-rose-500/15 border border-rose-500/25 p-2.5 space-y-1 text-[11px] text-rose-300">
+            <p className="font-extrabold">تنبيهات قراءة قاعدة البيانات:</p>
+            {Object.entries(syncStatus.listenerErrors)
+              .slice(0, 3)
+              .map(([path, err]) => (
+                <p key={path} className="break-words">
+                  • {path}: {err}
+                </p>
+              ))}
+          </div>
+        )}
+
+        {(syncStatus.defaultUsersCount === 0 || syncStatus.defaultDbError) && (
+          <div className="rounded-xl bg-black/25 p-2.5 space-y-1.5 text-[11px]">
+            <p className="text-amber-300 font-bold">
+              لظهور مستخدمي وإشعارات الأندرويد مباشرة على نفس القاعدة، استخدم هذا السطر في كود Kotlin بتطبيق الأندرويد:
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <code className="text-[10px] text-cyan-300 break-all">{kotlinDbSnippet}</code>
+              <button
+                type="button"
+                onClick={() => void onCopyText(kotlinDbSnippet, 'كود ربط Kotlin')}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 font-bold shrink-0 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" />
+                نسخ الكود
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="grid grid-cols-3 gap-2.5">
         <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3 text-center">
           <p className="text-lg font-black text-[var(--primary)]">{users.length}</p>
@@ -1349,6 +1435,21 @@ const DeveloperUsersTab: React.FC<{
                       >
                         {user.role === 'admin' ? 'أدمن' : 'عميل'}
                       </span>
+                      {user.sourceDb === 'default' && (
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px] font-bold">
+                          من قاعدة الأندرويد (default)
+                        </span>
+                      )}
+                      {user.sourceDb === 'both' && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                          متزامن بين الويب والأندرويد
+                        </span>
+                      )}
+                      {user.platform && (
+                        <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                          {user.platform}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-[var(--primary)] break-all">{user.email}</p>
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">

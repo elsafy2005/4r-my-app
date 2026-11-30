@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, ShieldCheck, X } from 'lucide-react';
-import { ProductItem, productHasOneYearWarranty, StoreOrder } from '../types/store';
+import { ProductItem, productHasOneYearWarranty, StoreOrder, toTimestampMillis } from '../types/store';
 
 interface Props {
   open: boolean;
@@ -60,9 +60,9 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
     accessories.find((p) => p.id === selectedProductId) ||
     preselectedProduct;
 
+  const chosenCreatedAtMs = toTimestampMillis(chosenOrder?.createdAt);
   const isExpired = Boolean(
-    chosenOrder?.createdAt &&
-      Date.now() - chosenOrder.createdAt.toMillis() > ONE_YEAR_MILLIS
+    chosenCreatedAtMs > 0 && Date.now() - chosenCreatedAtMs > ONE_YEAR_MILLIS
   );
 
   const handleConfirm = async () => {
@@ -89,7 +89,7 @@ export const CreateWarrantyReplacementModal: React.FC<Props> = ({
     const res = await onSubmit({
       orderId: chosenOrder?.id ?? null,
       orderNumber: orderNum,
-      purchaseTimestampMillis: chosenOrder?.createdAt ? chosenOrder.createdAt.toMillis() : null,
+      purchaseTimestampMillis: chosenCreatedAtMs > 0 ? chosenCreatedAtMs : null,
       productId: chosenProduct.id,
       productTitle: chosenProduct.titleAr,
       customerPhone,

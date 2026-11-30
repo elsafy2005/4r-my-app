@@ -1,10 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { auth, formatAuthErrorAr, signInWithGoogle, signOutUser } from '../firebase';
+import { auth, formatAuthErrorAr, PRIMARY_FIRESTORE_DB_ID, signInWithGoogle, signOutUser } from '../firebase';
 import { PromoRule, StoreConfig } from '../config/storeConfig';
 import { DEFAULT_ACCESSORIES, DEFAULT_GAMES } from '../data/storeCatalog';
 import { storeRepository } from '../services/storeRepository';
 import {
+  AdminSyncStatus,
   CartItem,
   CartItemType,
   DEFAULT_LIVE_STORE_SETTINGS,
@@ -34,6 +35,7 @@ import {
   TicketSenderRole,
   TicketStatus,
   TopUpPackage,
+  toTimestampMillis,
   UserDirectNotification,
   UserProfile,
   WarrantyReplacementRequest
@@ -136,6 +138,7 @@ interface StoreContextValue {
   adminWarrantyRequests: WarrantyReplacementRequest[];
   adminUsers: UserProfile[];
   adminRedemptionRequests: RedemptionRequest[];
+  adminSyncStatus: AdminSyncStatus;
 
   activeTicketForChat: SupportTicket | null;
   activeTicketIsAdminMode: boolean;
@@ -310,6 +313,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminWarrantyRequests, setAdminWarrantyRequests] = useState<WarrantyReplacementRequest[]>([]);
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   const [adminRedemptionRequests, setAdminRedemptionRequests] = useState<RedemptionRequest[]>([]);
+  const [adminSyncStatus, setAdminSyncStatus] = useState<AdminSyncStatus>({
+    primaryDbId: PRIMARY_FIRESTORE_DB_ID,
+    bridgeActive: false,
+    defaultDbReachable: null,
+    defaultDbError: null,
+    primaryUsersCount: 0,
+    defaultUsersCount: 0,
+    primaryOrdersCount: 0,
+    defaultOrdersCount: 0,
+    listenerErrors: {}
+  });
 
   const [activeTicketForChat, setActiveTicketForChat] = useState<SupportTicket | null>(null);
   const [activeTicketIsAdminMode, setActiveTicketIsAdminMode] = useState(false);
@@ -415,6 +429,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const unsubPromosV2 = storeRepository.observePromoCodesV2(setPromoCodesV2);
     const unsubRewards = storeRepository.observeRewards(setRewards);
     const unsubAnns = storeRepository.observeStoreAnnouncements(setStoreAnnouncements);
+    const unsubSync = storeRepository.subscribeSyncDiagnostics(setAdminSyncStatus);
     return () => {
       unsubSettings();
       unsubAppConfig();
@@ -423,6 +438,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unsubPromosV2();
       unsubRewards();
       unsubAnns();
+      unsubSync();
     };
   }, []);
 
@@ -529,7 +545,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       updated.lastMessage !== activeTicketForChat.lastMessage ||
       updated.unreadForAdmin !== activeTicketForChat.unreadForAdmin ||
       updated.unreadForCustomer !== activeTicketForChat.unreadForCustomer ||
-      (updated.updatedAt?.toMillis() ?? 0) !== (activeTicketForChat.updatedAt?.toMillis() ?? 0);
+      toTimestampMillis(updated.updatedAt) !== toTimestampMillis(activeTicketForChat.updatedAt);
 
     if (changed) {
       setActiveTicketForChat(updated);
@@ -1690,6 +1706,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       adminWarrantyRequests,
       adminUsers,
       adminRedemptionRequests,
+      adminSyncStatus,
       activeTicketForChat,
       activeTicketIsAdminMode,
       activeTicketMessages,
@@ -1789,6 +1806,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       adminWarrantyRequests,
       adminUsers,
       adminRedemptionRequests,
+      adminSyncStatus,
       activeTicketForChat,
       activeTicketIsAdminMode,
       activeTicketMessages,

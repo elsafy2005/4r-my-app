@@ -1,6 +1,93 @@
 import { Timestamp } from 'firebase/firestore';
 import { PromoRule, StoreConfig } from '../config/storeConfig';
 
+export type FirestoreLikeTimestamp =
+  | Timestamp
+  | Date
+  | number
+  | string
+  | { seconds?: number; nanoseconds?: number; _seconds?: number; _nanoseconds?: number }
+  | null
+  | undefined;
+
+export function toTimestampMillis(ts: unknown): number {
+  if (ts == null) return 0;
+  if (typeof ts === 'number') {
+    if (!Number.isFinite(ts) || ts <= 0) return 0;
+    // Handle seconds vs milliseconds gracefully
+    return ts < 1e12 ? ts * 1000 : ts;
+  }
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (ts instanceof Date) {
+    const ms = ts.getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof ts === 'object') {
+    const obj = ts as {
+      toMillis?: () => number;
+      toDate?: () => Date;
+      seconds?: unknown;
+      nanoseconds?: unknown;
+      _seconds?: unknown;
+      _nanoseconds?: unknown;
+    };
+    if (typeof obj.toMillis === 'function') {
+      try {
+        const ms = obj.toMillis();
+        return Number.isFinite(ms) ? ms : 0;
+      } catch {
+        return 0;
+      }
+    }
+    if (typeof obj.toDate === 'function') {
+      try {
+        const ms = obj.toDate().getTime();
+        return Number.isFinite(ms) ? ms : 0;
+      } catch {
+        return 0;
+      }
+    }
+    const sec =
+      typeof obj.seconds === 'number'
+        ? obj.seconds
+        : typeof obj._seconds === 'number'
+          ? obj._seconds
+          : null;
+    if (sec !== null && Number.isFinite(sec)) {
+      const nano =
+        typeof obj.nanoseconds === 'number'
+          ? obj.nanoseconds
+          : typeof obj._nanoseconds === 'number'
+            ? obj._nanoseconds
+            : 0;
+      return sec * 1000 + Math.floor(nano / 1e6);
+    }
+  }
+  return 0;
+}
+
+export function toTimestampDate(ts: unknown): Date | null {
+  const ms = toTimestampMillis(ts);
+  if (!ms || ms <= 0) return null;
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export interface AdminSyncStatus {
+  primaryDbId: string;
+  bridgeActive: boolean;
+  defaultDbReachable: boolean | null;
+  defaultDbError: string | null;
+  primaryUsersCount: number;
+  defaultUsersCount: number;
+  primaryOrdersCount: number;
+  defaultOrdersCount: number;
+  listenerErrors: Record<string, string>;
+}
+
 export enum StoreCategory {
   ALL = 'all',
   CHARGERS = 'chargers',
@@ -242,6 +329,7 @@ export interface StoreOrder {
   appliedPromoCode?: string | null;
   orderType?: string | null;
   isTopLevelOrder?: boolean;
+  sourceDb?: 'primary' | 'default' | 'both';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -279,6 +367,7 @@ export interface SupportTicket {
   customerName?: string | null;
   unreadForAdmin: boolean;
   unreadForCustomer: boolean;
+  sourceDb?: 'primary' | 'default' | 'both';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -493,6 +582,7 @@ export interface StoreAnnouncement {
   imageData?: string | null;
   pinned: boolean;
   active: boolean;
+  sourceDb?: 'primary' | 'default' | 'both';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -549,6 +639,9 @@ export interface UserProfile {
   referredBy?: string | null;
   role: UserRole;
   referralRewarded?: boolean;
+  platform?: string | null;
+  fcmToken?: string | null;
+  sourceDb?: 'primary' | 'default' | 'both';
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -597,6 +690,7 @@ export interface RedemptionRequest {
   pointsDeducted: number;
   generatedPromoCode?: string | null;
   status: string;
+  sourceDb?: 'primary' | 'default' | 'both';
   timestamp?: Timestamp | null;
 }
 
@@ -621,6 +715,7 @@ export interface UserDirectNotification {
   promoCode?: string | null;
   senderName?: string | null;
   isRead: boolean;
+  sourceDb?: 'primary' | 'default' | 'both';
   timestamp?: Timestamp | null;
   createdAt?: Timestamp | null;
 }

@@ -24,6 +24,8 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
+export const PRIMARY_FIRESTORE_DB_ID = firebaseConfig.firestoreDatabaseId;
+
 function createFirestore(): Firestore {
   try {
     return initializeFirestore(
@@ -40,7 +42,19 @@ function createFirestore(): Firestore {
   }
 }
 
+function createDefaultBridgeFirestore(): Firestore | null {
+  if (!PRIMARY_FIRESTORE_DB_ID || PRIMARY_FIRESTORE_DB_ID === '(default)') {
+    return null;
+  }
+  try {
+    return getFirestore(app);
+  } catch {
+    return null;
+  }
+}
+
 export const db = createFirestore();
+export const defaultDb: Firestore | null = createDefaultBridgeFirestore();
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

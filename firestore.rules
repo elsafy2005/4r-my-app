@@ -39,12 +39,21 @@ service cloud.firestore {
 
     function isOptionalString(data, key, maxLen) {
       return !(key in data) ||
+             data[key] == null ||
              (data[key] is string && data[key].size() >= 1 && data[key].size() <= maxLen);
     }
 
     function isOptionalAnyString(data, key, maxLen) {
       return !(key in data) ||
+             data[key] == null ||
              (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalTimestamp(data, key) {
+      return !(key in data) ||
+             data[key] == null ||
+             (data[key] is timestamp && data[key] <= request.time) ||
+             (data[key] is int && data[key] >= 0);
     }
 
     // --- Validation Helpers ---
@@ -680,7 +689,9 @@ service cloud.firestore {
                          'targetGameId', 'targetCategoryKey', 'imageData',
                          'pinned', 'active', 'createdAt', 'updatedAt'
                        ]) &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) ||
+                        !(existing().createdAt is timestamp) ||
+                        incoming().createdAt == existing().createdAt) &&
                        isValidStoreAnnouncement(incoming());
     }
 
@@ -701,14 +712,16 @@ service cloud.firestore {
              data.points <= 1000000 &&
              data.referralCode is string &&
              data.referralCode.size() >= 4 &&
-             data.referralCode.size() <= 16 &&
+             data.referralCode.size() <= 24 &&
              isOptionalAnyString(data, 'referredBy', 24) &&
              data.role in ['user', 'admin'] &&
-             (!('referralRewarded' in data) || data.referralRewarded is bool) &&
-             data.createdAt is timestamp &&
-             data.createdAt <= request.time &&
-             data.updatedAt is timestamp &&
-             data.updatedAt <= request.time;
+             (!('referralRewarded' in data) || data.referralRewarded == null || data.referralRewarded is bool) &&
+             isOptionalAnyString(data, 'fcmToken', 512) &&
+             isOptionalAnyString(data, 'photoUrl', 1000) &&
+             isOptionalAnyString(data, 'platform', 32) &&
+             isOptionalTimestamp(data, 'timestamp') &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     match /users/{userId} {
@@ -718,33 +731,39 @@ service cloud.firestore {
       allow create: if (isOwner(userId) || isAdmin()) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll([
-                         'uid', 'name', 'email', 'points', 'referralCode',
-                         'role', 'createdAt', 'updatedAt'
+                         'uid', 'name', 'email', 'points', 'referralCode', 'role'
                        ]) &&
                        incoming().keys().hasOnly([
                          'uid', 'name', 'email', 'phone', 'points',
                          'referralCode', 'referredBy', 'role', 'referralRewarded',
-                         'createdAt', 'updatedAt'
+                         'fcmToken', 'photoUrl', 'platform',
+                         'timestamp', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming(), userId) && (
                          isAdmin() ||
                          (incoming().role == 'user' &&
                           incoming().points == 25 &&
-                          (!('referralRewarded' in incoming()) || incoming().referralRewarded == false))
+                          (!('referralRewarded' in incoming()) || incoming().referralRewarded == null || incoming().referralRewarded == false))
                        );
       allow update: if isValidId(userId) &&
                        isValidUserProfile(incoming(), userId) &&
                        incoming().uid == existing().uid &&
-                       incoming().email == existing().email &&
-                       incoming().referralCode == existing().referralCode &&
-                       incoming().createdAt == existing().createdAt && (
+                       (!('email' in existing()) || incoming().email == existing().email) &&
+                       (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode) &&
+                       (!('createdAt' in existing()) ||
+                        !(existing().createdAt is timestamp) ||
+                        incoming().createdAt == existing().createdAt) && (
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'name', 'phone', 'referredBy', 'points', 'role', 'referralRewarded', 'updatedAt'
+                            'name', 'phone', 'referredBy', 'points', 'role',
+                            'referralRewarded', 'fcmToken', 'photoUrl', 'platform',
+                            'timestamp', 'createdAt', 'updatedAt'
                           ])) ||
                          (isOwner(userId) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'name', 'phone', 'referredBy', 'updatedAt'
+                            'name', 'phone', 'referredBy',
+                            'fcmToken', 'photoUrl', 'platform',
+                            'timestamp', 'updatedAt'
                           ]))
                        );
     }
@@ -799,15 +818,15 @@ service cloud.firestore {
              data.rewardTitle is string &&
              data.rewardTitle.size() >= 2 &&
              data.rewardTitle.size() <= 120 &&
-             (!('rewardType' in data) || data.rewardType in ['free_item', 'promo_code']) &&
-             (!('discountPercent' in data) || (data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 50)) &&
+             (!('rewardType' in data) || data.rewardType == null || data.rewardType in ['free_item', 'promo_code']) &&
+             (!('discountPercent' in data) || data.discountPercent == null || (data.discountPercent is int && data.discountPercent >= 0 && data.discountPercent <= 50)) &&
              data.pointsDeducted is int &&
              data.pointsDeducted >= 1 &&
              data.pointsDeducted <= 1000000 &&
              isOptionalAnyString(data, 'generatedPromoCode', 24) &&
              data.status in ['pending', 'completed', 'rejected'] &&
-             data.timestamp is timestamp &&
-             data.timestamp <= request.time;
+             ((data.timestamp is timestamp && data.timestamp <= request.time) ||
+              (data.timestamp is int && data.timestamp >= 0));
     }
 
     match /redemption_requests/{requestId} {
@@ -855,8 +874,7 @@ service cloud.firestore {
              data.usedCount <= 1000000 &&
              data.isActive is bool &&
              isOptionalAnyString(data, 'assignedToUserId', 128) &&
-             data.updatedAt is timestamp &&
-             data.updatedAt <= request.time;
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     match /promo_codes/{code} {
@@ -867,7 +885,7 @@ service cloud.firestore {
                                isValidId(code) &&
                                incoming().keys().hasAll([
                                  'code', 'discountPercent', 'maxUses',
-                                 'usedCount', 'isActive', 'updatedAt'
+                                 'usedCount', 'isActive'
                                ]) &&
                                incoming().keys().hasOnly([
                                  'code', 'discountPercent', 'maxUses',
@@ -880,14 +898,13 @@ service cloud.firestore {
       allow get: if true;
       allow list, delete: if false;
       allow create, update: if isAdmin() &&
-                               incoming().keys().hasAll(['appDownloadUrl', 'updatedAt']) &&
+                               incoming().keys().hasAll(['appDownloadUrl']) &&
                                incoming().keys().hasOnly(['appDownloadUrl', 'updatedAt']) &&
                                incoming().appDownloadUrl is string &&
                                incoming().appDownloadUrl.size() >= 5 &&
                                incoming().appDownloadUrl.size() <= 500 &&
                                incoming().appDownloadUrl.matches('^(https?://|/).*') &&
-                               incoming().updatedAt is timestamp &&
-                               incoming().updatedAt <= request.time;
+                               isOptionalTimestamp(incoming(), 'updatedAt');
     }
 
     function isValidTopLevelOrder(data, expectedUserId) {
@@ -903,15 +920,15 @@ service cloud.firestore {
              data.itemsDetails is string &&
              data.itemsDetails.size() >= 1 &&
              data.itemsDetails.size() <= 500 &&
-             (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 500000)) &&
+             (!('totalPrice' in data) || data.totalPrice == null || (data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 500000)) &&
              isOptionalAnyString(data, 'appliedPromoCode', 24) &&
-             (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000)) &&
+             (!('discountAmount' in data) || data.discountAmount == null || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000)) &&
              data.finalPrice is number &&
              data.finalPrice >= 0 &&
              data.finalPrice <= 500000 &&
              data.status in ['pending', 'processing', 'completed', 'cancelled', 'awaiting_payment_review'] &&
-             data.timestamp is timestamp &&
-             data.timestamp <= request.time;
+             ((data.timestamp is timestamp && data.timestamp <= request.time) ||
+              (data.timestamp is int && data.timestamp >= 0));
     }
 
     match /orders/{orderId} {
@@ -930,7 +947,7 @@ service cloud.firestore {
                          'status', 'timestamp'
                        ]) &&
                        isValidTopLevelOrder(incoming(), request.auth.uid) &&
-                       incoming().status == 'pending';
+                       incoming().status in ['pending', 'awaiting_payment_review'];
       allow update: if isAdmin() &&
                        isValidId(orderId) &&
                        isValidTopLevelOrder(incoming(), existing().userId) &&
@@ -942,29 +959,26 @@ service cloud.firestore {
     // --- Cross-Platform Broadcast & User Notifications ---
     function isValidStoreNotification(data) {
       return data.title is string &&
-             data.title.size() >= 2 &&
+             data.title.size() >= 1 &&
              data.title.size() <= 120 &&
              isOptionalString(data, 'titleAr', 120) &&
              data.message is string &&
-             data.message.size() >= 2 &&
+             data.message.size() >= 1 &&
              data.message.size() <= 1000 &&
              isOptionalString(data, 'body', 1000) &&
              isOptionalString(data, 'bodyAr', 1000) &&
              data.type in ['offer', 'product', 'alert', 'announcement'] &&
-             (!('kind' in data) || data.kind in ['offer', 'product', 'alert']) &&
+             (!('kind' in data) || data.kind == null || data.kind in ['offer', 'product', 'alert']) &&
              isOptionalString(data, 'promoCode', 24) &&
              isOptionalString(data, 'targetGameId', 64) &&
              isOptionalString(data, 'targetCategoryKey', 64) &&
              isOptionalString(data, 'imageData', 350000) &&
-             (!('pinned' in data) || data.pinned is bool) &&
+             (!('pinned' in data) || data.pinned == null || data.pinned is bool) &&
              data.isActive is bool &&
-             (!('active' in data) || data.active is bool) &&
-             data.timestamp is timestamp &&
-             data.timestamp <= request.time &&
-             data.createdAt is timestamp &&
-             data.createdAt <= request.time &&
-             data.updatedAt is timestamp &&
-             data.updatedAt <= request.time;
+             (!('active' in data) || data.active == null || data.active is bool) &&
+             isOptionalTimestamp(data, 'timestamp') &&
+             isOptionalTimestamp(data, 'createdAt') &&
+             isOptionalTimestamp(data, 'updatedAt');
     }
 
     match /notifications/{notificationId} {
@@ -974,8 +988,7 @@ service cloud.firestore {
       allow create: if isAdmin() &&
                        isValidId(notificationId) &&
                        incoming().keys().hasAll([
-                         'title', 'message', 'type', 'isActive',
-                         'timestamp', 'createdAt', 'updatedAt'
+                         'title', 'message', 'type', 'isActive'
                        ]) &&
                        incoming().keys().hasOnly([
                          'title', 'titleAr', 'body', 'message', 'bodyAr',
@@ -987,8 +1000,7 @@ service cloud.firestore {
       allow update: if isAdmin() &&
                        isValidId(notificationId) &&
                        incoming().keys().hasAll([
-                         'title', 'message', 'type', 'isActive',
-                         'timestamp', 'createdAt', 'updatedAt'
+                         'title', 'message', 'type', 'isActive'
                        ]) &&
                        incoming().keys().hasOnly([
                          'title', 'titleAr', 'body', 'message', 'bodyAr',
@@ -996,7 +1008,9 @@ service cloud.firestore {
                          'targetCategoryKey', 'imageData', 'pinned',
                          'isActive', 'active', 'timestamp', 'createdAt', 'updatedAt'
                        ]) &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) ||
+                        !(existing().createdAt is timestamp) ||
+                        incoming().createdAt == existing().createdAt) &&
                        isValidStoreNotification(incoming());
     }
 
@@ -1005,7 +1019,7 @@ service cloud.firestore {
              data.userId == expectedUserId &&
              data.userId.size() <= 128 &&
              data.title is string &&
-             data.title.size() >= 2 &&
+             data.title.size() >= 1 &&
              data.title.size() <= 120 &&
              data.message is string &&
              data.message.size() >= 1 &&
@@ -1015,11 +1029,9 @@ service cloud.firestore {
              isOptionalString(data, 'promoCode', 24) &&
              isOptionalString(data, 'senderName', 80) &&
              data.isRead is bool &&
-             (!('read' in data) || data.read is bool) &&
-             data.timestamp is timestamp &&
-             data.timestamp <= request.time &&
-             data.createdAt is timestamp &&
-             data.createdAt <= request.time;
+             (!('read' in data) || data.read == null || data.read is bool) &&
+             isOptionalTimestamp(data, 'timestamp') &&
+             isOptionalTimestamp(data, 'createdAt');
     }
 
     match /users/{userId}/notifications/{notificationId} {
@@ -1029,8 +1041,7 @@ service cloud.firestore {
       allow create: if isAdmin() &&
                        isValidId(notificationId) &&
                        incoming().keys().hasAll([
-                         'userId', 'title', 'message', 'type',
-                         'isRead', 'timestamp', 'createdAt'
+                         'userId', 'title', 'message', 'type', 'isRead'
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'title', 'message', 'body', 'type',
@@ -1041,7 +1052,9 @@ service cloud.firestore {
       allow update: if isValidId(notificationId) &&
                        isValidUserNotification(incoming(), existing().userId) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt && (
+                       (!('createdAt' in existing()) ||
+                        !(existing().createdAt is timestamp) ||
+                        incoming().createdAt == existing().createdAt) && (
                          isAdmin() ||
                          (isOwner(userId) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'read']))
