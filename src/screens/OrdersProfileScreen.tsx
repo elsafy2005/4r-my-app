@@ -71,7 +71,8 @@ export const OrdersProfileScreen: React.FC = () => {
     createOrderTicket,
     createGeneralSupportTicket,
     openTicketChat,
-    submitWarrantyRequest
+    submitWarrantyRequest,
+    showMessage
   } = useStore();
 
   const [addAccountOpen, setAddAccountOpen] = useState(false);
@@ -178,13 +179,14 @@ export const OrdersProfileScreen: React.FC = () => {
             {androidDownloadUrl && (
               <a
                 href={androidDownloadUrl}
-                target="_blank"
+                target={androidDownloadUrl.startsWith('/') ? undefined : '_blank'}
                 rel="noopener noreferrer"
-                download
+                download="4R-Store.apk"
+                onClick={() => showMessage('جاري بدء تنزيل ملف البرنامج (APK)...')}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-3.5 py-2 text-xs sm:text-sm hover:bg-emerald-500/25 transition"
               >
                 <Download className="w-4 h-4 shrink-0" />
-                <span>تحميل تطبيق الأندرويد (APK)</span>
+                <span>تحميل البرنامج (APK)</span>
               </a>
             )}
             <PWAInstallButton />
@@ -245,23 +247,33 @@ export const OrdersProfileScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {androidDownloadUrl && (
+          {androidDownloadUrl ? (
             <a
               href={androidDownloadUrl}
-              target="_blank"
+              target={androidDownloadUrl.startsWith('/') ? undefined : '_blank'}
               rel="noopener noreferrer"
-              download
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-2.5 py-1.5 text-xs hover:bg-emerald-500/25 transition"
+              download="4R-Store.apk"
+              onClick={() => showMessage('جاري بدء تنزيل ملف البرنامج (APK)...')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-3 py-1.5 text-xs hover:bg-emerald-500/25 transition"
             >
               <Download className="w-4 h-4 shrink-0" />
-              <span>تطبيق Android</span>
+              <span>تحميل البرنامج (APK)</span>
             </a>
-          )}
+          ) : isAdminUser ? (
+            <button
+              type="button"
+              onClick={() => openDeveloperStudio('settings')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/10 border border-dashed border-emerald-400/50 text-emerald-400 font-bold px-2.5 py-1.5 text-xs hover:bg-emerald-500/20 transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>ربط ملف APK</span>
+            </button>
+          ) : null}
           <PWAInstallButton compact />
           {isAdminUser && (
             <button
               type="button"
-              onClick={openDeveloperStudio}
+              onClick={() => openDeveloperStudio()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/15 border border-indigo-400/40 text-indigo-400 text-xs font-extrabold hover:bg-indigo-500/25 cursor-pointer"
             >
               <Wrench className="w-4 h-4" />

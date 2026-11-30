@@ -323,14 +323,31 @@ export const DEFAULT_LIVE_STORE_SETTINGS: LiveStoreSettings = {
 export function normalizeAndroidAppUrl(raw?: string | null): string | null {
   const trimmed = raw?.trim() ?? '';
   if (!trimmed) return null;
-  const driveFileMatch = trimmed.match(/https?:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+
+  // Google Drive: force drive.usercontent.google.com direct download (bypasses virus-scan preview page for APKs)
+  const driveFileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
   if (driveFileMatch?.[1]) {
-    return `https://drive.google.com/uc?export=download&id=${driveFileMatch[1]}`;
+    return `https://drive.usercontent.google.com/download?id=${driveFileMatch[1]}&export=download&confirm=t`;
   }
-  const driveOpenMatch = trimmed.match(/https?:\/\/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
-  if (driveOpenMatch?.[1]) {
-    return `https://drive.google.com/uc?export=download&id=${driveOpenMatch[1]}`;
+  const driveIdParamMatch = trimmed.match(
+    /(?:drive\.google\.com\/(?:open|uc)|drive\.usercontent\.google\.com\/download)\?[^#]*\bid=([a-zA-Z0-9_-]+)/i
+  );
+  if (driveIdParamMatch?.[1]) {
+    return `https://drive.usercontent.google.com/download?id=${driveIdParamMatch[1]}&export=download&confirm=t`;
   }
+
+  // Dropbox: convert share preview links (?dl=0) to direct file download (?dl=1)
+  if (/^https?:\/\/(?:www\.)?dropbox\.com\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      url.searchParams.delete('raw');
+      url.searchParams.set('dl', '1');
+      return url.toString();
+    } catch {
+      return trimmed;
+    }
+  }
+
   if (/^(https?:\/\/|\/)/i.test(trimmed)) {
     return trimmed;
   }

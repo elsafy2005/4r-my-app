@@ -60,7 +60,8 @@ export const HomeStoreScreen: React.FC = () => {
     addAccessoryToCart,
     addFlashOfferToCart,
     toggleFavorite,
-    submitWarrantyRequest
+    submitWarrantyRequest,
+    showMessage
   } = useStore();
 
   const [detailProduct, setDetailProduct] = useState<ProductItem | null>(null);
@@ -144,19 +145,30 @@ export const HomeStoreScreen: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {androidAppUrl && (
+          {androidAppUrl ? (
             <a
               href={androidAppUrl}
-              target="_blank"
+              target={androidAppUrl.startsWith('/') ? undefined : '_blank'}
               rel="noopener noreferrer"
-              download
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-2.5 py-1.5 text-xs hover:bg-emerald-500/25 transition"
-              title="تحميل تطبيق 4R للأندرويد (APK)"
+              download="4R-Store.apk"
+              onClick={() => showMessage('جاري بدء تنزيل ملف البرنامج (APK)...')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-3 py-1.5 text-xs hover:bg-emerald-500/25 transition"
+              title="تحميل برنامج 4R للأندرويد (APK)"
             >
               <Download className="w-4 h-4 shrink-0" />
-              <span>تطبيق Android</span>
+              <span>تحميل البرنامج (APK)</span>
             </a>
-          )}
+          ) : isAdminUser ? (
+            <button
+              type="button"
+              onClick={() => openDeveloperStudio('settings')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/10 border border-dashed border-emerald-400/50 text-emerald-400 font-bold px-2.5 py-1.5 text-xs hover:bg-emerald-500/20 transition cursor-pointer"
+              title="إضافة رابط تحميل ملف APK للعملاء"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>ربط ملف APK</span>
+            </button>
+          ) : null}
           <PWAInstallButton compact />
 
           <button

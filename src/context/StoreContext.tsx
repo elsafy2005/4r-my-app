@@ -58,7 +58,9 @@ interface StoreContextValue {
   setSelectedGameId: (id: string) => void;
 
   developerStudioOpen: boolean;
-  openDeveloperStudio: () => void;
+  developerStudioTab: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings';
+  setDeveloperStudioTab: (tab: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings') => void;
+  openDeveloperStudio: (tab?: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings') => void;
   closeDeveloperStudio: () => void;
   announcementsSheetOpen: boolean;
   setAnnouncementsSheetOpen: (open: boolean) => void;
@@ -240,6 +242,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedGameId, setSelectedGameId] = useState<string>('pubg');
 
   const [developerStudioOpen, setDeveloperStudioOpen] = useState(false);
+  const [developerStudioTab, setDeveloperStudioTab] = useState<
+    'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings'
+  >('tickets');
   const [announcementsSheetOpen, setAnnouncementsSheetOpen] = useState(false);
   const [guestSignInReason, setGuestSignInReason] = useState<string | null>(null);
 
@@ -1268,10 +1273,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [currentUser, promptGuestSignIn, showMessage]
   );
 
-  const openDeveloperStudio = useCallback(() => {
-    if (!isAdminUser) return;
-    setDeveloperStudioOpen(true);
-  }, [isAdminUser]);
+  const openDeveloperStudio = useCallback(
+    (tab?: 'tickets' | 'orders' | 'warranty' | 'catalog' | 'marketing' | 'ui_images' | 'settings') => {
+      if (!isAdminUser) return;
+      if (tab) setDeveloperStudioTab(tab);
+      setDeveloperStudioOpen(true);
+    },
+    [isAdminUser]
+  );
 
   const closeDeveloperStudio = useCallback(() => {
     setDeveloperStudioOpen(false);
@@ -1345,6 +1354,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       selectedGameId,
       setSelectedGameId,
       developerStudioOpen,
+      developerStudioTab,
+      setDeveloperStudioTab,
       openDeveloperStudio,
       closeDeveloperStudio,
       announcementsSheetOpen,
@@ -1431,6 +1442,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       searchQuery,
       selectedGameId,
       developerStudioOpen,
+      developerStudioTab,
       openDeveloperStudio,
       closeDeveloperStudio,
       announcementsSheetOpen,

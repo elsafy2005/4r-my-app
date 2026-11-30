@@ -57,6 +57,8 @@ type DevTab =
 export const DeveloperStudioScreen: React.FC = () => {
   const {
     developerStudioOpen,
+    developerStudioTab: activeDevTab,
+    setDeveloperStudioTab: setActiveDevTab,
     closeDeveloperStudio,
     isAdminUser,
     developerAuthRecord,
@@ -77,8 +79,6 @@ export const DeveloperStudioScreen: React.FC = () => {
     openTicketChat,
     showMessage
   } = useStore();
-
-  const [activeDevTab, setActiveDevTab] = useState<DevTab>('tickets');
 
   if (!developerStudioOpen || !isAdminUser) return null;
 

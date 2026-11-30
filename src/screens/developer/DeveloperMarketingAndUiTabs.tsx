@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Bell,
+  Download,
   Edit3,
   Flame,
   Image as ImageIcon,
@@ -431,6 +432,9 @@ export const DeveloperSettingsTab: React.FC<{
     categoryLabels
   });
 
+  const normalizedPreview = normalizeAndroidAppUrl(androidAppUrl);
+  const isMediaFirePage = /mediafire\.com/i.test(androidAppUrl);
+
   const handleSave = async () => {
     const rawAndroid = androidAppUrl.trim();
     const normalizedAndroid = normalizeAndroidAppUrl(rawAndroid);
@@ -520,12 +524,12 @@ export const DeveloperSettingsTab: React.FC<{
       <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 space-y-3">
         <div className="flex items-center gap-2 text-sm font-extrabold">
           <Smartphone className="w-4 h-4 text-emerald-400" />
-          <span>رابط تحميل تطبيق الأندرويد (APK)</span>
+          <span>رابط تحميل برنامج الأندرويد (APK)</span>
         </div>
 
         <div>
           <label className="text-[11px] font-bold text-[var(--text-muted)]">
-            رابط ملف APK (يظهر تلقائياً لعملاء الأندرويد في المتجر)
+            رابط ملف APK المباشر (عند ضغط العميل يبدأ تنزيل الملف فوراً)
           </label>
           <input
             type="url"
@@ -535,7 +539,7 @@ export const DeveloperSettingsTab: React.FC<{
               setAndroidAppUrl(e.target.value);
               if (androidUrlError) setAndroidUrlError(null);
             }}
-            placeholder="https://drive.google.com/file/d/... أو رابط MediaFire / GitHub"
+            placeholder="https://drive.google.com/file/d/... أو Dropbox / GitHub Releases"
             maxLength={500}
             className="mt-1 w-full rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] px-3 py-2 text-sm text-left"
           />
@@ -544,9 +548,39 @@ export const DeveloperSettingsTab: React.FC<{
           )}
         </div>
 
+        {isMediaFirePage && (
+          <p className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-[11px] font-bold text-amber-300 leading-relaxed">
+            تنبيه: روابط MediaFire تفتح صفحة موقع MediaFire قبل التنزيل. لكي يبدأ تنزيل الـ APK تلقائياً فور الضغط، ارفعه على Google Drive أو Dropbox أو GitHub Releases.
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? 'جاري الحفظ...' : 'حفظ رابط APK'}
+          </button>
+
+          {normalizedPreview && (
+            <a
+              href={normalizedPreview}
+              target={normalizedPreview.startsWith('/') ? undefined : '_blank'}
+              rel="noopener noreferrer"
+              download="4R-Store.apk"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-500/25 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              تجربة تنزيل APK الآن
+            </a>
+          )}
+        </div>
+
         <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-          طريقة الرفع السريعة: ارفع ملف <strong>.apk</strong> على <strong>Google Drive</strong> أو{' '}
-          <strong>MediaFire</strong>، فعّل خيار «أي شخص لديه الرابط» ثم الصق الرابط هنا واضغط حفظ الإعدادات أسفل الصفحة (يتم تحويل رابط Google Drive تلقائياً إلى تحميل مباشر).
+          طريقة الرفع للتحميل الفوري: ارفع ملف <strong>.apk</strong> على <strong>Google Drive</strong> (بصلاحية «أي شخص لديه الرابط») أو <strong>Dropbox</strong> أو <strong>GitHub Releases</strong> ثم الصق الرابط واضغط «حفظ رابط APK». يتم تحويل روابط Google Drive وDropbox تلقائياً لبدء التحميل المباشر بدون صفحات وسطية.
         </p>
       </div>
 

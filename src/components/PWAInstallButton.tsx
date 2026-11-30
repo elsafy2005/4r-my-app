@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, PlusSquare, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useStore } from '../context/StoreContext';
 import { STORE_ASSET_IMAGES } from '../data/storeCatalog';
+import { normalizeAndroidAppUrl } from '../types/store';
 
 interface Props {
   compact?: boolean;
 }
 
 export const PWAInstallButton: React.FC<Props> = ({ compact = false }) => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { storeSettings } = useStore();
+  const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  if (isInstalled) return null;
+  const hasAndroidApk = Boolean(normalizeAndroidAppUrl(storeSettings.androidAppUrl));
+
+  if (isInstalled || (isAndroid && hasAndroidApk)) return null;
 
   const handleCopyUrl = async () => {
     try {
