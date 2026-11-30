@@ -74,7 +74,10 @@ export const storeRepository = {
               ? d.instapayNumber
               : DEFAULT_LIVE_STORE_SETTINGS.instapayNumber,
           storeNoticeBanner: typeof d.storeNoticeBanner === 'string' ? d.storeNoticeBanner : null,
-          androidAppUrl: typeof d.androidAppUrl === 'string' ? d.androidAppUrl : null,
+          androidAppUrl:
+            typeof d.androidAppUrl === 'string' && d.androidAppUrl.trim()
+              ? d.androidAppUrl
+              : DEFAULT_LIVE_STORE_SETTINGS.androidAppUrl,
           categoryLabels:
             d.categoryLabels && typeof d.categoryLabels === 'object' ? (d.categoryLabels as Record<string, string>) : {},
           customCategories:

@@ -150,7 +150,7 @@ export const HomeStoreScreen: React.FC = () => {
               href={androidAppUrl}
               target={androidAppUrl.startsWith('/') ? undefined : '_blank'}
               rel="noopener noreferrer"
-              download="4R-Store.apk"
+              download="4R.ONLINE.apk"
               onClick={() => showMessage('جاري بدء تنزيل ملف البرنامج (APK)...')}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-3 py-1.5 text-xs hover:bg-emerald-500/25 transition"
               title="تحميل برنامج 4R للأندرويد (APK)"

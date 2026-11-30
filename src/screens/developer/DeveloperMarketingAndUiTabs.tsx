@@ -570,7 +570,7 @@ export const DeveloperSettingsTab: React.FC<{
               href={normalizedPreview}
               target={normalizedPreview.startsWith('/') ? undefined : '_blank'}
               rel="noopener noreferrer"
-              download="4R-Store.apk"
+              download="4R.ONLINE.apk"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-xs font-bold hover:bg-cyan-500/25 transition"
             >
               <Download className="w-3.5 h-3.5" />

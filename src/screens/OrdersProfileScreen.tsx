@@ -181,7 +181,7 @@ export const OrdersProfileScreen: React.FC = () => {
                 href={androidDownloadUrl}
                 target={androidDownloadUrl.startsWith('/') ? undefined : '_blank'}
                 rel="noopener noreferrer"
-                download="4R-Store.apk"
+                download="4R.ONLINE.apk"
                 onClick={() => showMessage('جاري بدء تنزيل ملف البرنامج (APK)...')}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-3.5 py-2 text-xs sm:text-sm hover:bg-emerald-500/25 transition"
               >
@@ -252,7 +252,7 @@ export const OrdersProfileScreen: React.FC = () => {
               href={androidDownloadUrl}
               target={androidDownloadUrl.startsWith('/') ? undefined : '_blank'}
               rel="noopener noreferrer"
-              download="4R-Store.apk"
+              download="4R.ONLINE.apk"
               onClick={() => showMessage('جاري بدء تنزيل ملف البرنامج (APK)...')}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-700 dark:text-emerald-300 font-bold px-3 py-1.5 text-xs hover:bg-emerald-500/25 transition"
             >

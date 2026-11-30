@@ -315,7 +315,7 @@ export const DEFAULT_LIVE_STORE_SETTINGS: LiveStoreSettings = {
   vodafoneCashNumber: StoreConfig.VODAFONE_CASH_NUMBER,
   instapayNumber: StoreConfig.INSTAPAY_NUMBER,
   storeNoticeBanner: null,
-  androidAppUrl: null,
+  androidAppUrl: StoreConfig.ANDROID_APK_URL,
   categoryLabels: {},
   customCategories: {}
 };
