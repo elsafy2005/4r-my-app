@@ -14,6 +14,7 @@ import {
   GameTopUpTitle,
   isCredentialTopUpGame,
   LiveStoreSettings,
+  mergeRewardsCatalog,
   OrderStatus,
   PaymentMethod,
   ProductItem,
@@ -290,7 +291,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [remoteCatalogItems, setRemoteCatalogItems] = useState<RemoteCatalogItem[]>([]);
   const [storePromos, setStorePromos] = useState<StorePromoCode[]>([]);
   const [promoCodesV2, setPromoCodesV2] = useState<PromoCodeV2[]>([]);
-  const [rewards, setRewards] = useState<RewardItem[]>([]);
+  const [rawRewards, setRawRewards] = useState<RewardItem[]>([]);
+  const rewards = useMemo(() => mergeRewardsCatalog(rawRewards), [rawRewards]);
   const [storeAnnouncements, setStoreAnnouncements] = useState<StoreAnnouncement[]>([]);
   const [userNotifications, setUserNotifications] = useState<UserDirectNotification[]>([]);
   const [seenAnnouncementIds, setSeenAnnouncementIds] = useState<Set<string>>(() => loadSeenAnnouncements());
@@ -420,7 +422,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const unsubCatalog = storeRepository.observeRemoteCatalog(setRemoteCatalogItems);
     const unsubPromos = storeRepository.observeStorePromos(setStorePromos);
     const unsubPromosV2 = storeRepository.observePromoCodesV2(setPromoCodesV2);
-    const unsubRewards = storeRepository.observeRewards(setRewards);
+    const unsubRewards = storeRepository.observeRewards(setRawRewards);
     const unsubAnns = storeRepository.observeStoreAnnouncements(setStoreAnnouncements);
     const unsubSync = storeRepository.subscribeSyncDiagnostics(setAdminSyncStatus);
     return () => {

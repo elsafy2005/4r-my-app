@@ -1281,7 +1281,7 @@ export const RewardEditorModal: React.FC<{
       setErrorMsg('نسبة خصم البرومو كود يجب أن تكون بين 5% و 50%');
       return;
     }
-    const rewardId = existing?.id ?? `reward_${Date.now()}`;
+    const rewardId = existing?.id ?? `rew_${Date.now()}`;
     setErrorMsg(null);
     setSaving(true);
     try {
@@ -1292,7 +1292,8 @@ export const RewardEditorModal: React.FC<{
         requiredPoints: Math.round(pts),
         type,
         discountPercent: type === 'promo_code' ? Math.round(pct) : 0,
-        isActive
+        isActive,
+        createdAt: existing?.createdAt ?? null
       });
       onClose();
     } catch (err) {

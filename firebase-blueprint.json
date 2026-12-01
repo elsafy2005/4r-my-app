@@ -550,6 +550,7 @@
         "type": { "type": "string", "enum": ["free_item", "promo_code"] },
         "discountPercent": { "type": "integer" },
         "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "description", "requiredPoints", "type", "discountPercent", "isActive", "updatedAt"]

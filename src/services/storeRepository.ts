@@ -44,6 +44,7 @@ import {
   RemoteCatalogItem,
   RewardItem,
   SavedGameAccount,
+  SEED_REWARDS_CATALOG,
   StoreAnnouncement,
   StoreOrder,
   StorePromoCode,
@@ -1019,7 +1020,8 @@ export const storeRepository = {
       discountPercent: Math.min(50, Math.max(0, Math.round(reward.discountPercent))),
       pointsDeducted: Math.max(1, Math.round(reward.requiredPoints)),
       status: RedemptionStatus.PENDING,
-      timestamp: serverTimestamp()
+      timestamp: serverTimestamp(),
+      updatedAt: serverTimestamp()
     };
     if (generatedCode) {
       payload.generatedPromoCode = generatedCode;
@@ -1800,7 +1802,8 @@ export const storeRepository = {
 
           const reqUpdate: Record<string, unknown> = {
             status: RedemptionStatus.COMPLETED,
-            timestamp: serverTimestamp()
+            timestamp: serverTimestamp(),
+            updatedAt: serverTimestamp()
           };
           if (issuedCode) reqUpdate.generatedPromoCode = issuedCode;
           tx.update(reqRef, reqUpdate);
@@ -1824,7 +1827,8 @@ export const storeRepository = {
         } else {
           tx.update(reqRef, {
             status: RedemptionStatus.REJECTED,
-            timestamp: serverTimestamp()
+            timestamp: serverTimestamp(),
+            updatedAt: serverTimestamp()
           });
         }
         return issuedCode;
@@ -1844,78 +1848,56 @@ export const storeRepository = {
   },
 
   async saveRewardAdmin(rewardId: string, reward: RewardItem): Promise<void> {
-    const path = `rewards/${rewardId}`;
-    const payload = {
-      title: reward.title.trim().slice(0, 120),
-      description: reward.description.trim().slice(0, 500),
-      requiredPoints: Math.max(1, Math.min(1000000, Math.round(reward.requiredPoints))),
-      type: reward.type,
-      discountPercent:
-        reward.type === 'promo_code'
-          ? Math.min(50, Math.max(5, Math.round(reward.discountPercent)))
-          : 0,
-      isActive: reward.isActive !== false,
-      updatedAt: serverTimestamp()
-    };
+    const cleanId =
+      rewardId
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 64) || `rew_${Date.now()}`;
+    const path = `rewards/${cleanId}`;
+    const docRef = doc(db, 'rewards', cleanId);
     try {
-      await setDoc(doc(db, 'rewards', rewardId), payload);
+      const existingSnap = await getDoc(docRef);
+      const existingCreatedAt = existingSnap.exists()
+        ? asTimestampOrNull(existingSnap.data()?.createdAt)
+        : null;
+      const payload = {
+        title: reward.title.trim().slice(0, 120),
+        description: reward.description.trim().slice(0, 500),
+        requiredPoints: Math.max(1, Math.min(1000000, Math.round(reward.requiredPoints))),
+        type: reward.type === 'promo_code' ? 'promo_code' : 'free_item',
+        discountPercent:
+          reward.type === 'promo_code'
+            ? Math.min(50, Math.max(5, Math.round(reward.discountPercent)))
+            : 0,
+        isActive: reward.isActive !== false,
+        createdAt: existingCreatedAt ?? asTimestampOrNull(reward.createdAt) ?? serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      await setDoc(docRef, payload);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
   },
 
   async seedDefaultRewardsAdmin(): Promise<void> {
-    const defaults: Array<{ id: string; item: Omit<RewardItem, 'id'> }> = [
-      {
-        id: 'reward_hydrogel_free',
-        item: {
-          title: 'اسكرينة هيدروجيل أصلية مجانية',
-          description: 'تركيب اسكرينة حماية هيدروجيل أمامية لأي هاتف مجاناً.',
-          requiredPoints: 150,
-          type: 'free_item',
-          discountPercent: 0,
-          isActive: true
-        }
-      },
-      {
-        id: 'reward_cable_free',
-        item: {
-          title: 'كابل شحن سريع هدية',
-          description: 'كابل شحن سريع PD / Type-C أو Lightning مجاناً عند استبدال النقاط.',
-          requiredPoints: 280,
-          type: 'free_item',
-          discountPercent: 0,
-          isActive: true
-        }
-      },
-      {
-        id: 'reward_promo_25',
-        item: {
-          title: 'برومو كود خصم 25%',
-          description: 'توليد كود خصم فوري بقيمة 25% صالح لطلبك القادم.',
-          requiredPoints: 200,
-          type: 'promo_code',
-          discountPercent: 25,
-          isActive: true
-        }
-      },
-      {
-        id: 'reward_promo_50',
-        item: {
-          title: 'برومو كود خصم 50% VIP',
-          description: 'توليد كود خصم VIP بقيمة 50% على الإكسسوارات أو خدمات المتجر.',
-          requiredPoints: 450,
-          type: 'promo_code',
-          discountPercent: 50,
-          isActive: true
-        }
-      }
-    ];
     try {
+      const existingSnaps = await Promise.all(
+        SEED_REWARDS_CATALOG.map((item) => getDoc(doc(db, 'rewards', item.id)))
+      );
       const batch = writeBatch(db);
-      defaults.forEach(({ id, item }) => {
-        batch.set(doc(db, 'rewards', id), {
-          ...item,
+      SEED_REWARDS_CATALOG.forEach((item, index) => {
+        const snap = existingSnaps[index];
+        const existingCreatedAt = snap.exists()
+          ? asTimestampOrNull(snap.data()?.createdAt)
+          : null;
+        batch.set(doc(db, 'rewards', item.id), {
+          title: item.title,
+          description: item.description,
+          requiredPoints: item.requiredPoints,
+          type: item.type,
+          discountPercent: item.discountPercent,
+          isActive: item.isActive,
+          createdAt: existingCreatedAt ?? serverTimestamp(),
           updatedAt: serverTimestamp()
         });
       });
@@ -1926,9 +1908,32 @@ export const storeRepository = {
   },
 
   async deleteRewardAdmin(rewardId: string): Promise<void> {
-    const path = `rewards/${rewardId}`;
+    const cleanId = rewardId.trim();
+    const path = `rewards/${cleanId}`;
+    const seedMatch = SEED_REWARDS_CATALOG.find((item) => item.id === cleanId);
     try {
-      await deleteDoc(doc(db, 'rewards', rewardId));
+      if (seedMatch) {
+        const docRef = doc(db, 'rewards', cleanId);
+        const existingSnap = await getDoc(docRef);
+        const existingData = existingSnap.exists() ? existingSnap.data() : undefined;
+        await setDoc(docRef, {
+          title: String(existingData?.title ?? seedMatch.title).trim().slice(0, 120),
+          description: String(existingData?.description ?? seedMatch.description).trim().slice(0, 500),
+          requiredPoints: Number.isFinite(Number(existingData?.requiredPoints))
+            ? Math.max(1, Math.min(1000000, Math.round(Number(existingData?.requiredPoints))))
+            : seedMatch.requiredPoints,
+          type: existingData?.type === 'promo_code' ? 'promo_code' : seedMatch.type,
+          discountPercent:
+            (existingData?.type ?? seedMatch.type) === 'promo_code'
+              ? Math.min(50, Math.max(5, Math.round(Number(existingData?.discountPercent ?? seedMatch.discountPercent))))
+              : 0,
+          isActive: false,
+          createdAt: asTimestampOrNull(existingData?.createdAt) ?? serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        return;
+      }
+      await deleteDoc(doc(db, 'rewards', cleanId));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -2487,15 +2492,27 @@ function mapUserProfileDoc(uid: string, d: Record<string, unknown>): UserProfile
 }
 
 function mapRewardDoc(id: string, d: Record<string, unknown>): RewardItem {
+  const rawPoints = Number(d.requiredPoints ?? d.points ?? 100);
+  const rawDiscount = Number(d.discountPercent ?? 0);
+  const rawType = d.type ?? d.rewardType;
+  const activeFlag =
+    typeof d.isActive === 'boolean'
+      ? d.isActive
+      : typeof d.active === 'boolean'
+        ? d.active
+        : true;
   return {
     id,
-    title: String(d.title ?? ''),
-    description: String(d.description ?? ''),
-    requiredPoints: Number.isFinite(Number(d.requiredPoints)) ? Number(d.requiredPoints) : 100,
-    type: d.type === 'promo_code' ? 'promo_code' : 'free_item',
-    discountPercent: Number.isFinite(Number(d.discountPercent)) ? Number(d.discountPercent) : 0,
-    isActive: d.isActive !== false,
-    updatedAt: d.updatedAt as Timestamp | undefined
+    title: String(d.title ?? d.titleAr ?? '').trim(),
+    description: String(d.description ?? d.descriptionAr ?? '').trim(),
+    requiredPoints: Number.isFinite(rawPoints) ? Math.max(1, Math.round(rawPoints)) : 100,
+    type: rawType === 'promo_code' ? 'promo_code' : 'free_item',
+    discountPercent: Number.isFinite(rawDiscount)
+      ? Math.min(50, Math.max(0, Math.round(rawDiscount)))
+      : 0,
+    isActive: activeFlag,
+    createdAt: asTimestampOrNull(d.createdAt ?? d.timestamp),
+    updatedAt: asTimestampOrNull(d.updatedAt ?? d.createdAt ?? d.timestamp)
   };
 }
 

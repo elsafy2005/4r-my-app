@@ -654,7 +654,78 @@ export interface RewardItem {
   type: RewardType;
   discountPercent: number;
   isActive: boolean;
+  createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export const SEED_REWARDS_CATALOG: RewardItem[] = [
+  {
+    id: 'seed_hydrogel_screen',
+    title: 'اسكرينة هيدروجيل أصلية مجانية',
+    description: 'تركيب فوري لاسكرينة حماية هيدروجيل لأي موبايل مجاناً في الفرع أو مع طلبك القادم',
+    requiredPoints: 75,
+    type: 'free_item',
+    discountPercent: 0,
+    isActive: true
+  },
+  {
+    id: 'seed_fast_cable',
+    title: 'كابل شحن سريع أصلي مجاني',
+    description: 'كابل Type-C أو Lightning عالي الجودة ضد القطع مجاناً عند استكمال النقاط',
+    requiredPoints: 120,
+    type: 'free_item',
+    discountPercent: 0,
+    isActive: true
+  },
+  {
+    id: 'seed_pc_game',
+    title: 'تحميل لعبة PC كاملة مجاناً',
+    description: 'اختر لعبتك المفضلة للكمبيوتر أو البلايستيشن واستلمها مجاناً بالكامل من 4R ONLINE',
+    requiredPoints: 140,
+    type: 'free_item',
+    discountPercent: 0,
+    isActive: true
+  },
+  {
+    id: 'seed_uc_voucher',
+    title: 'قسيمة شحن شدات ببجي 60 UC مجاناً',
+    description: 'شحن فوري لـ 60 UC على حسابك بمجرد استبدال نقاطك ومراجعة الطلب من الإدارة',
+    requiredPoints: 110,
+    type: 'free_item',
+    discountPercent: 0,
+    isActive: true
+  },
+  {
+    id: 'seed_promo_20',
+    title: 'برومو كود خصم 20% شخصي',
+    description: 'احصل على برومو كود خصم 20% صالح للاستخدام في السلة على طلبك القادم',
+    requiredPoints: 60,
+    type: 'promo_code',
+    discountPercent: 20,
+    isActive: true
+  },
+  {
+    id: 'seed_promo_50',
+    title: 'برومو كود خصم 50% الذهبي',
+    description: 'استبدل نقاطك بأكبر كود خصم 50% على المنتجات والإكسسوارات وشحن الألعاب',
+    requiredPoints: 180,
+    type: 'promo_code',
+    discountPercent: 50,
+    isActive: true
+  }
+];
+
+export function mergeRewardsCatalog(remoteRewards: RewardItem[]): RewardItem[] {
+  const byId = new Map<string, RewardItem>();
+  for (const item of remoteRewards) {
+    byId.set(item.id, item);
+  }
+  const seedIds = new Set(SEED_REWARDS_CATALOG.map((item) => item.id));
+  const resolvedDefaults = SEED_REWARDS_CATALOG.map((def) => byId.get(def.id) ?? def);
+  const customExtras = remoteRewards.filter((item) => !seedIds.has(item.id));
+  return [...resolvedDefaults, ...customExtras].sort(
+    (a, b) => a.requiredPoints - b.requiredPoints
+  );
 }
 
 export enum RedemptionStatus {
