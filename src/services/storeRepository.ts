@@ -6,6 +6,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   query,
@@ -1853,27 +1854,58 @@ export const storeRepository = {
         .trim()
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 64) || `rew_${Date.now()}`;
+    const cleanTitle = reward.title.trim().slice(0, 120);
+    if (cleanTitle.length < 2) {
+      throw new Error('اسم المكافأة يجب أن يكون حرفين على الأقل.');
+    }
+    const rawPts = Number(reward.requiredPoints);
+    const safePoints = Number.isFinite(rawPts)
+      ? Math.max(1, Math.min(1000000, Math.round(rawPts)))
+      : 100;
+    const safeType = reward.type === 'promo_code' ? 'promo_code' : 'free_item';
+    const rawDiscount = Number(reward.discountPercent);
+    const safeDiscount =
+      safeType === 'promo_code'
+        ? Math.min(50, Math.max(5, Number.isFinite(rawDiscount) ? Math.round(rawDiscount) : 20))
+        : 0;
     const path = `rewards/${cleanId}`;
     const docRef = doc(db, 'rewards', cleanId);
     try {
-      const existingSnap = await getDoc(docRef);
-      const existingCreatedAt = existingSnap.exists()
-        ? asTimestampOrNull(existingSnap.data()?.createdAt)
-        : null;
-      const payload = {
-        title: reward.title.trim().slice(0, 120),
+      const existingSnap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
+      const existingData = existingSnap.exists() ? existingSnap.data() : undefined;
+      const rawExistingCreatedAt = existingData?.createdAt;
+      const basePayload: Record<string, unknown> = {
+        title: cleanTitle,
         description: reward.description.trim().slice(0, 500),
-        requiredPoints: Math.max(1, Math.min(1000000, Math.round(reward.requiredPoints))),
-        type: reward.type === 'promo_code' ? 'promo_code' : 'free_item',
-        discountPercent:
-          reward.type === 'promo_code'
-            ? Math.min(50, Math.max(5, Math.round(reward.discountPercent)))
-            : 0,
+        requiredPoints: safePoints,
+        type: safeType,
+        discountPercent: safeDiscount,
         isActive: reward.isActive !== false,
-        createdAt: existingCreatedAt ?? asTimestampOrNull(reward.createdAt) ?? serverTimestamp(),
         updatedAt: serverTimestamp()
       };
-      await setDoc(docRef, payload);
+      if (existingSnap.exists()) {
+        if (rawExistingCreatedAt !== undefined && rawExistingCreatedAt !== null) {
+          await setDoc(docRef, { ...basePayload, createdAt: rawExistingCreatedAt });
+        } else {
+          try {
+            await setDoc(docRef, basePayload);
+          } catch (innerErr) {
+            if (isPermissionDeniedError(innerErr)) {
+              await setDoc(docRef, {
+                ...basePayload,
+                createdAt: asTimestampOrNull(reward.createdAt) ?? serverTimestamp()
+              });
+            } else {
+              throw innerErr;
+            }
+          }
+        }
+      } else {
+        await setDoc(docRef, {
+          ...basePayload,
+          createdAt: asTimestampOrNull(reward.createdAt) ?? serverTimestamp()
+        });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -1882,14 +1914,15 @@ export const storeRepository = {
   async seedDefaultRewardsAdmin(): Promise<void> {
     try {
       const existingSnaps = await Promise.all(
-        SEED_REWARDS_CATALOG.map((item) => getDoc(doc(db, 'rewards', item.id)))
+        SEED_REWARDS_CATALOG.map((item) => {
+          const ref = doc(db, 'rewards', item.id);
+          return getDocFromServer(ref).catch(() => getDoc(ref));
+        })
       );
       const batch = writeBatch(db);
       SEED_REWARDS_CATALOG.forEach((item, index) => {
         const snap = existingSnaps[index];
-        const existingCreatedAt = snap.exists()
-          ? asTimestampOrNull(snap.data()?.createdAt)
-          : null;
+        const rawCreatedAt = snap.exists() ? snap.data()?.createdAt : undefined;
         batch.set(doc(db, 'rewards', item.id), {
           title: item.title,
           description: item.description,
@@ -1897,7 +1930,7 @@ export const storeRepository = {
           type: item.type,
           discountPercent: item.discountPercent,
           isActive: item.isActive,
-          createdAt: existingCreatedAt ?? serverTimestamp(),
+          createdAt: rawCreatedAt !== undefined && rawCreatedAt !== null ? rawCreatedAt : serverTimestamp(),
           updatedAt: serverTimestamp()
         });
       });
@@ -1914,23 +1947,38 @@ export const storeRepository = {
     try {
       if (seedMatch) {
         const docRef = doc(db, 'rewards', cleanId);
-        const existingSnap = await getDoc(docRef);
+        const existingSnap = await getDocFromServer(docRef).catch(() => getDoc(docRef));
         const existingData = existingSnap.exists() ? existingSnap.data() : undefined;
-        await setDoc(docRef, {
-          title: String(existingData?.title ?? seedMatch.title).trim().slice(0, 120),
+        const rawTitle = String(existingData?.title ?? seedMatch.title).trim().slice(0, 120);
+        const rawPts = Number(existingData?.requiredPoints);
+        const safePoints = Number.isFinite(rawPts)
+          ? Math.max(1, Math.min(1000000, Math.round(rawPts)))
+          : seedMatch.requiredPoints;
+        const safeType = existingData?.type === 'promo_code' ? 'promo_code' : seedMatch.type;
+        const rawDiscount = Number(existingData?.discountPercent ?? seedMatch.discountPercent);
+        const safeDiscount =
+          safeType === 'promo_code'
+            ? Math.min(50, Math.max(5, Number.isFinite(rawDiscount) ? Math.round(rawDiscount) : 20))
+            : 0;
+        const basePayload: Record<string, unknown> = {
+          title: rawTitle.length >= 2 ? rawTitle : seedMatch.title,
           description: String(existingData?.description ?? seedMatch.description).trim().slice(0, 500),
-          requiredPoints: Number.isFinite(Number(existingData?.requiredPoints))
-            ? Math.max(1, Math.min(1000000, Math.round(Number(existingData?.requiredPoints))))
-            : seedMatch.requiredPoints,
-          type: existingData?.type === 'promo_code' ? 'promo_code' : seedMatch.type,
-          discountPercent:
-            (existingData?.type ?? seedMatch.type) === 'promo_code'
-              ? Math.min(50, Math.max(5, Math.round(Number(existingData?.discountPercent ?? seedMatch.discountPercent))))
-              : 0,
+          requiredPoints: safePoints,
+          type: safeType,
+          discountPercent: safeDiscount,
           isActive: false,
-          createdAt: asTimestampOrNull(existingData?.createdAt) ?? serverTimestamp(),
           updatedAt: serverTimestamp()
-        });
+        };
+        const rawExistingCreatedAt = existingData?.createdAt;
+        if (existingSnap.exists()) {
+          if (rawExistingCreatedAt !== undefined && rawExistingCreatedAt !== null) {
+            await setDoc(docRef, { ...basePayload, createdAt: rawExistingCreatedAt });
+          } else {
+            await setDoc(docRef, basePayload);
+          }
+        } else {
+          await setDoc(docRef, { ...basePayload, createdAt: serverTimestamp() });
+        }
         return;
       }
       await deleteDoc(doc(db, 'rewards', cleanId));

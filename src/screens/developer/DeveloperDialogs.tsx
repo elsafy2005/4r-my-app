@@ -1263,6 +1263,21 @@ export const RewardEditorModal: React.FC<{
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    setTitle(existing?.title ?? '');
+    setDescription(existing?.description ?? '');
+    setRequiredPoints(existing?.requiredPoints ? String(existing.requiredPoints) : '100');
+    setType(existing?.type ?? 'free_item');
+    setDiscountPercent(
+      existing?.discountPercent && existing.discountPercent >= 5
+        ? String(existing.discountPercent)
+        : '20'
+    );
+    setIsActive(existing?.isActive ?? true);
+    setErrorMsg(null);
+  }, [open, existing]);
+
   if (!open) return null;
 
   const handleSave = async () => {

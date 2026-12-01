@@ -129,14 +129,18 @@ export const DeveloperMarketingTab: React.FC<{
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   const runInline = async (key: string, fn: () => Promise<void>) => {
     if (busyKey) return;
     setBusyKey(key);
+    setInlineError(null);
     try {
       await fn();
     } catch (err) {
-      onNotifyError?.(formatDevErrorAr(err));
+      const msg = formatDevErrorAr(err);
+      setInlineError(msg);
+      onNotifyError?.(msg);
     } finally {
       setBusyKey(null);
     }
@@ -629,6 +633,12 @@ export const DeveloperMarketingTab: React.FC<{
           </div>
         </div>
 
+        {inlineError && (
+          <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs font-bold text-rose-300">
+            {inlineError}
+          </div>
+        )}
+
         {rewards.length === 0 ? (
           <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-4 text-xs text-[var(--text-muted)]">
             لا توجد مكافآت نقاط مضافة بعد — أضف مكافأة أو استخدم «إضافة الباقة المقترحة».
@@ -1063,10 +1073,13 @@ export const DeveloperMarketingTab: React.FC<{
       />
 
       <RewardEditorModal
-        key={editingReward?.id ?? (rewardModalOpen ? 'new-reward' : 'closed-reward')}
+        key={rewardModalOpen ? `reward-open-${editingReward?.id ?? 'new'}` : 'reward-closed'}
         open={rewardModalOpen}
         existing={editingReward}
-        onClose={() => setRewardModalOpen(false)}
+        onClose={() => {
+          setRewardModalOpen(false);
+          setEditingReward(null);
+        }}
         onSave={onSaveReward}
       />
 

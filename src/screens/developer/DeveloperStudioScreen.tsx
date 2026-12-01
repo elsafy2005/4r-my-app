@@ -47,6 +47,7 @@ import {
   RemoteCatalogItem,
   ReplacementStatus,
   replacementStatusFromKey,
+  SEED_REWARDS_CATALOG,
   StoreCategory,
   StoreOrder,
   SupportTicket,
@@ -456,8 +457,13 @@ export const DeveloperStudioScreen: React.FC = () => {
                   showMessage('تم حفظ المكافأة بنجاح');
                 }}
                 onDeleteReward={async (id) => {
+                  const isSeed = SEED_REWARDS_CATALOG.some((s) => s.id === id.trim());
                   await storeRepository.deleteRewardAdmin(id);
-                  showMessage('تم حذف المكافأة');
+                  showMessage(
+                    isSeed
+                      ? 'تم إخفاء المكافأة الافتراضية من الويب والتطبيق (يمكنك إعادة تفعيلها بزر العين)'
+                      : 'تم حذف المكافأة نهائياً'
+                  );
                 }}
                 onSeedDefaultRewards={async () => {
                   await storeRepository.seedDefaultRewardsAdmin();
