@@ -40,6 +40,7 @@ import {
   labelForCategoryKey,
   OrderStatus,
   orderStatusFromKey,
+  parseProductSpecsText,
   paymentMethodDisplayLabel,
   RedemptionRequest,
   RedemptionStatus,
@@ -2034,6 +2035,8 @@ interface DevAccessoryRow {
   titleAr: string;
   subtitleAr: string;
   descriptionAr: string;
+  specs: string[];
+  specsText?: string | null;
   categoryKey: string;
   priceEgp: number;
   originalPriceEgp?: number | null;
@@ -2128,6 +2131,8 @@ const DeveloperCatalogTab: React.FC<{
     for (const def of DEFAULT_ACCESSORIES) {
       const ov = accRemoteMap.get(def.id);
       if (ov) {
+        const resolvedSpecs =
+          ov.specsText !== undefined ? parseProductSpecsText(ov.specsText) : def.specs;
         out.push({
           id: def.id,
           isDefault: true,
@@ -2136,6 +2141,8 @@ const DeveloperCatalogTab: React.FC<{
           titleAr: ov.titleAr || def.titleAr,
           subtitleAr: ov.subtitleAr ?? def.subtitleAr,
           descriptionAr: ov.descriptionAr ?? def.descriptionAr,
+          specs: resolvedSpecs,
+          specsText: ov.specsText !== undefined ? ov.specsText : def.specs.join('\n'),
           categoryKey: ov.categoryKey?.trim() || def.categoryKey,
           priceEgp: ov.priceEgp > 0 ? ov.priceEgp : def.priceEgp,
           originalPriceEgp: ov.originalPriceEgp ?? def.originalPriceEgp,
@@ -2156,6 +2163,8 @@ const DeveloperCatalogTab: React.FC<{
           titleAr: def.titleAr,
           subtitleAr: def.subtitleAr,
           descriptionAr: def.descriptionAr,
+          specs: def.specs,
+          specsText: def.specs.join('\n'),
           categoryKey: def.categoryKey,
           priceEgp: def.priceEgp,
           originalPriceEgp: def.originalPriceEgp,
@@ -2171,6 +2180,10 @@ const DeveloperCatalogTab: React.FC<{
 
     accRemoteMap.forEach((r) => {
       const catKey = r.categoryKey?.trim() || StoreCategory.CHARGERS;
+      const resolvedSpecs =
+        r.specsText !== undefined
+          ? parseProductSpecsText(r.specsText)
+          : ['ضمان متجر 4R', 'جودة عالية'];
       out.push({
         id: r.id,
         isDefault: false,
@@ -2179,6 +2192,8 @@ const DeveloperCatalogTab: React.FC<{
         titleAr: r.titleAr,
         subtitleAr: r.subtitleAr ?? '',
         descriptionAr: r.descriptionAr ?? '',
+        specs: resolvedSpecs,
+        specsText: r.specsText !== undefined ? r.specsText : resolvedSpecs.join('\n'),
         categoryKey: catKey,
         priceEgp: r.priceEgp,
         originalPriceEgp: r.originalPriceEgp,
@@ -2409,6 +2424,7 @@ const DeveloperCatalogTab: React.FC<{
         titleAr: p.titleAr,
         subtitleAr: p.subtitleAr || null,
         descriptionAr: p.descriptionAr || null,
+        ...(p.specsText !== undefined ? { specsText: p.specsText } : {}),
         categoryKey: p.categoryKey,
         priceEgp: p.priceEgp,
         originalPriceEgp: p.originalPriceEgp ?? null,
@@ -2506,6 +2522,7 @@ const DeveloperCatalogTab: React.FC<{
                 titleAr: '',
                 subtitleAr: '',
                 descriptionAr: '',
+                specsText: '',
                 categoryKey:
                   accCategoryFilter !== StoreCategory.ALL
                     ? accCategoryFilter
@@ -2662,6 +2679,7 @@ const DeveloperCatalogTab: React.FC<{
                       {formatEgp(p.priceEgp)}
                       {` • ${labelForCategoryKey(storeSettings, p.categoryKey)}`}
                       {p.warrantyMonths > 0 ? ' • ضمان سنة' : ''}
+                      {p.specs.length > 0 ? ` • ${p.specs.length} مواصفات` : ''}
                     </p>
                   </div>
                 </div>
@@ -2687,6 +2705,7 @@ const DeveloperCatalogTab: React.FC<{
                         titleAr: p.titleAr,
                         subtitleAr: p.subtitleAr,
                         descriptionAr: p.descriptionAr,
+                        specsText: p.specsText ?? '',
                         categoryKey: p.categoryKey,
                         gameId: 'pubg',
                         amountText: '',
@@ -2824,6 +2843,7 @@ const DeveloperCatalogTab: React.FC<{
                             titleAr: pkg.label,
                             subtitleAr: '',
                             descriptionAr: '',
+                            specsText: '',
                             categoryKey: StoreCategory.CHARGERS,
                             gameId: g.id,
                             amountText: pkg.amountText,

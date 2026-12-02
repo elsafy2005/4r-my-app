@@ -176,7 +176,7 @@ export const storeRepository = {
           storeNoticeBanner: typeof d.storeNoticeBanner === 'string' ? d.storeNoticeBanner : null,
           androidAppUrl:
             typeof d.androidAppUrl === 'string' && d.androidAppUrl.trim()
-              ? d.androidAppUrl.trim() === StoreConfig.LEGACY_ANDROID_APK_URL
+              ? StoreConfig.LEGACY_ANDROID_APK_URLS.has(d.androidAppUrl.trim())
                 ? StoreConfig.ANDROID_APK_URL
                 : d.androidAppUrl
               : DEFAULT_LIVE_STORE_SETTINGS.androidAppUrl,
@@ -210,7 +210,7 @@ export const storeRepository = {
         const raw = snap.data().appDownloadUrl;
         if (typeof raw === 'string' && raw.trim()) {
           onData(
-            raw.trim() === StoreConfig.LEGACY_ANDROID_APK_URL
+            StoreConfig.LEGACY_ANDROID_APK_URLS.has(raw.trim())
               ? StoreConfig.ANDROID_APK_URL
               : raw.trim()
           );
@@ -276,6 +276,9 @@ export const storeRepository = {
             titleAr: String(d.titleAr ?? ''),
             subtitleAr: d.subtitleAr ? String(d.subtitleAr) : null,
             descriptionAr: d.descriptionAr ? String(d.descriptionAr) : null,
+            ...(Object.prototype.hasOwnProperty.call(d, 'specsText')
+              ? { specsText: typeof d.specsText === 'string' ? d.specsText : null }
+              : {}),
             categoryKey: d.categoryKey ? String(d.categoryKey) : null,
             gameId: d.gameId ? String(d.gameId) : null,
             amountText: d.amountText ? String(d.amountText) : null,
@@ -2205,6 +2208,11 @@ export const storeRepository = {
     };
     addOpt('subtitleAr', item.subtitleAr, 180);
     addOpt('descriptionAr', item.descriptionAr, 500);
+    if (item.specsText === null) {
+      payload.specsText = null;
+    } else {
+      addOpt('specsText', item.specsText, 600);
+    }
     addOpt('categoryKey', item.categoryKey, 64);
     addOpt('gameId', item.gameId, 64);
     addOpt('amountText', item.amountText, 80);

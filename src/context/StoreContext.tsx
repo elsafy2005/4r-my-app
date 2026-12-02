@@ -16,6 +16,7 @@ import {
   LiveStoreSettings,
   mergeRewardsCatalog,
   OrderStatus,
+  parseProductSpecsText,
   PaymentMethod,
   ProductItem,
   promoCodeToRule,
@@ -568,6 +569,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           titleAr: ov.titleAr || def.titleAr,
           subtitleAr: ov.subtitleAr ?? def.subtitleAr,
           descriptionAr: ov.descriptionAr ?? def.descriptionAr,
+          specs: ov.specsText !== undefined ? parseProductSpecsText(ov.specsText) : def.specs,
           category: mappedCat,
           categoryKey: catKey,
           priceEgp: ov.priceEgp > 0 ? ov.priceEgp : def.priceEgp,
@@ -600,7 +602,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           priceEgp: r.priceEgp,
           originalPriceEgp: r.originalPriceEgp,
           rating: 4.9,
-          specs: ['ضمان متجر 4R', 'جودة عالية'],
+          specs:
+            r.specsText !== undefined
+              ? parseProductSpecsText(r.specsText)
+              : ['ضمان متجر 4R', 'جودة عالية'],
           accentColor: catKey === StoreCategory.WARRANTY ? '#10B981' : '#06B6D4',
           badgeAr: r.badgeAr ?? (r.warrantyMonths > 0 ? 'ضمان سنة' : null),
           featuredDeal: r.featuredDeal,
@@ -625,7 +630,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return (
         item.titleAr.toLowerCase().includes(q) ||
         item.subtitleAr.toLowerCase().includes(q) ||
-        item.descriptionAr.toLowerCase().includes(q)
+        item.descriptionAr.toLowerCase().includes(q) ||
+        item.specs.some((spec) => spec.toLowerCase().includes(q))
       );
     });
   }, [accessories, searchQuery, selectedCategoryKey]);

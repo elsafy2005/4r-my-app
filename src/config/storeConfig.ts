@@ -11,9 +11,13 @@ export const StoreConfig = {
   STORE_NAME: '4R ONLINE',
   VODAFONE_CASH_NUMBER: '01060842931',
   INSTAPAY_NUMBER: '01014796589',
-  ANDROID_APK_URL: 'https://github.com/elsafy2005/4R-ONLINE/releases/download/v1.1/4R.ONLINE.apk',
+  ANDROID_APK_URL: 'https://github.com/elsafy2005/4R-ONLINE/releases/download/v2/4R.ONLINE.apk',
   LEGACY_ANDROID_APK_URL:
     'https://github.com/elsafy2005/4R-ONLINE/releases/download/v1.0/4R.ONLINE.apk',
+  LEGACY_ANDROID_APK_URLS: new Set([
+    'https://github.com/elsafy2005/4R-ONLINE/releases/download/v1.0/4R.ONLINE.apk',
+    'https://github.com/elsafy2005/4R-ONLINE/releases/download/v1.1/4R.ONLINE.apk'
+  ]),
   ADMIN_EMAILS: new Set(['zezosoly015@gmail.com', 'zezosoly66@gmail.com']),
   FREE_SHIPPING_THRESHOLD_EGP: 1000,
   STANDARD_SHIPPING_FEE_EGP: 50,

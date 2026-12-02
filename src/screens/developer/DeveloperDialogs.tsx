@@ -16,7 +16,8 @@ import {
   StorePromoCode,
   UserProfile,
   allAccessoryCategoryEntries,
-  allStoreFilterEntries
+  allStoreFilterEntries,
+  parseProductSpecsText
 } from '../../types/store';
 import { encodePickedImageFileToDataUri } from '../../utils/imageUtils';
 
@@ -50,6 +51,7 @@ export interface CatalogEditDraft {
   titleAr: string;
   subtitleAr: string;
   descriptionAr: string;
+  specsText: string;
   categoryKey: string;
   gameId: string;
   amountText: string;
@@ -86,6 +88,7 @@ export const CatalogItemEditorModal: React.FC<{
   const [titleAr, setTitleAr] = useState(draft?.titleAr ?? '');
   const [subtitleAr, setSubtitleAr] = useState(draft?.subtitleAr ?? '');
   const [descriptionAr, setDescriptionAr] = useState(draft?.descriptionAr ?? '');
+  const [specsText, setSpecsText] = useState(draft?.specsText ?? '');
   const [categoryKey, setCategoryKey] = useState(draft?.categoryKey ?? StoreCategory.CHARGERS);
   const [gameId, setGameId] = useState(draft?.gameId ?? 'pubg');
   const [amountText, setAmountText] = useState(draft?.amountText ?? '');
@@ -101,6 +104,25 @@ export const CatalogItemEditorModal: React.FC<{
   const [processingImg, setProcessingImg] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!draft) return;
+    setTitleAr(draft.titleAr ?? '');
+    setSubtitleAr(draft.subtitleAr ?? '');
+    setDescriptionAr(draft.descriptionAr ?? '');
+    setSpecsText(draft.specsText ?? '');
+    setCategoryKey(draft.categoryKey ?? StoreCategory.CHARGERS);
+    setGameId(draft.gameId ?? 'pubg');
+    setAmountText(draft.amountText ?? '');
+    setPriceText(draft.priceText ?? '');
+    setOriginalPriceText(draft.originalPriceText ?? '');
+    setBadgeAr(draft.badgeAr ?? '');
+    setImageData(draft.imageData ?? '');
+    setFeaturedDeal(draft.featuredDeal ?? false);
+    setHasWarranty((draft.warrantyMonths ?? 0) > 0 || draft.categoryKey === StoreCategory.WARRANTY);
+    setActive(draft.active ?? true);
+    setErrorMsg(null);
+  }, [draft]);
 
   if (!draft) return null;
   const editableCats = allAccessoryCategoryEntries(storeSettings);
@@ -136,6 +158,9 @@ export const CatalogItemEditorModal: React.FC<{
       setErrorMsg('رابط الصورة غير صالح (يجب أن يبدأ بـ https:// أو يكون صورة مرفوعة)');
       return;
     }
+    const normalizedSpecs = isAccessory
+      ? parseProductSpecsText(specsText).join('\n').slice(0, 600)
+      : '';
     const targetId = draft.id ?? `custom_${Date.now()}`;
     setErrorMsg(null);
     setSaving(true);
@@ -146,6 +171,7 @@ export const CatalogItemEditorModal: React.FC<{
         titleAr: cleanTitle,
         subtitleAr: subtitleAr.trim() || null,
         descriptionAr: descriptionAr.trim() || null,
+        ...(isAccessory ? { specsText: normalizedSpecs || null } : {}),
         categoryKey: isAccessory ? categoryKey : null,
         gameId: !isAccessory ? gameId : null,
         amountText: !isAccessory ? amountText.trim() || cleanTitle : null,
@@ -288,6 +314,20 @@ export const CatalogItemEditorModal: React.FC<{
               rows={2}
               className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
             />
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[var(--text-muted)]">
+                <span>أبرز المواصفات (كل سطر ميزة)</span>
+                <span>{parseProductSpecsText(specsText).length} ميزة</span>
+              </div>
+              <textarea
+                value={specsText}
+                onChange={(e) => setSpecsText(e.target.value)}
+                maxLength={600}
+                placeholder={'مثال:\nقدرة شحن سريع 65W\nمنفذين Type-C + USB-A\nحماية من زيادة التيار'}
+                rows={3}
+                className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+              />
+            </div>
           </>
         ) : (
           <input

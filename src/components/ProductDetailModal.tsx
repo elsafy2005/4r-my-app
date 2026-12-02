@@ -106,8 +106,8 @@ export const ProductDetailModal: React.FC<Props> = ({
           <div className="rounded-2xl bg-[var(--bg-card)] p-4 space-y-2">
             <p className="text-xs font-bold text-[var(--text-muted)]">أبرز المواصفات</p>
             <div className="grid grid-cols-1 gap-1.5">
-              {product.specs.map((spec) => (
-                <div key={spec} className="flex items-center gap-2 text-xs font-semibold">
+              {product.specs.map((spec, idx) => (
+                <div key={`${idx}-${spec}`} className="flex items-center gap-2 text-xs font-semibold">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{spec}</span>
                 </div>

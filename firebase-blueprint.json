@@ -401,6 +401,7 @@
         "titleAr": { "type": "string" },
         "subtitleAr": { "type": "string" },
         "descriptionAr": { "type": "string" },
+        "specsText": { "type": "string" },
         "categoryKey": { "type": "string" },
         "gameId": { "type": "string" },
         "amountText": { "type": "string" },

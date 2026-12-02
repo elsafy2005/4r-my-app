@@ -516,6 +516,7 @@ export interface RemoteCatalogItem {
   titleAr: string;
   subtitleAr?: string | null;
   descriptionAr?: string | null;
+  specsText?: string | null;
   categoryKey?: string | null;
   gameId?: string | null;
   amountText?: string | null;
@@ -533,6 +534,21 @@ export interface RemoteCatalogItem {
   zonePlaceholderAr?: string | null;
   requiresServerZone: boolean;
   updatedAt?: Timestamp | null;
+}
+
+export function parseProductSpecsText(raw?: string | null): string[] {
+  if (!raw || !raw.trim()) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const cleaned = line.replace(/^\s*[-•*]+\s*/, '').trim();
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+      if (out.length >= 20) break;
+    }
+  }
+  return out;
 }
 
 export interface StorePromoCode {
