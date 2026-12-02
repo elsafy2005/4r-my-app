@@ -36,6 +36,8 @@ import { CreateWarrantyReplacementModal } from '../components/WarrantyReplacemen
 
 export const HomeStoreScreen: React.FC = () => {
   const {
+    currentUser,
+    isSignedIn,
     isAdminUser,
     isDarkTheme,
     toggleTheme,
@@ -50,6 +52,7 @@ export const HomeStoreScreen: React.FC = () => {
     setSearchQuery,
     accessories,
     filteredAccessories,
+    productReviews,
     games,
     flashOffers,
     uiSlots,
@@ -61,6 +64,10 @@ export const HomeStoreScreen: React.FC = () => {
     addFlashOfferToCart,
     toggleFavorite,
     submitWarrantyRequest,
+    submitProductReview,
+    removeProductReviewCommentAdmin,
+    deleteProductReview,
+    promptGuestSignIn,
     showMessage
   } = useStore();
 
@@ -97,6 +104,16 @@ export const HomeStoreScreen: React.FC = () => {
     () => normalizeAndroidAppUrl(storeSettings.androidAppUrl),
     [storeSettings.androidAppUrl]
   );
+
+  const activeDetailProduct = useMemo(() => {
+    if (!detailProduct) return null;
+    return accessories.find((a) => a.id === detailProduct.id) ?? detailProduct;
+  }, [accessories, detailProduct]);
+
+  const detailProductReviews = useMemo(() => {
+    if (!activeDetailProduct) return [];
+    return productReviews.filter((r) => r.productId === activeDetailProduct.id);
+  }, [activeDetailProduct, productReviews]);
 
   const handleFlashOfferClick = (offer: FlashOfferDeal) => {
     if (!offer.isFromFlashCatalog) {
@@ -576,6 +593,9 @@ export const HomeStoreScreen: React.FC = () => {
                         <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-400">
                           <Star className="w-3 h-3 fill-amber-400" />
                           {product.rating.toFixed(1)}
+                          {product.reviewCount && product.reviewCount > 0
+                            ? ` (${product.reviewCount})`
+                            : ''}
                         </span>
                       </div>
                     </div>
@@ -600,14 +620,24 @@ export const HomeStoreScreen: React.FC = () => {
       </section>
 
       <ProductDetailModal
-        product={detailProduct}
-        isFavorite={detailProduct ? favoriteIds.has(detailProduct.id) : false}
+        product={activeDetailProduct}
+        isFavorite={activeDetailProduct ? favoriteIds.has(activeDetailProduct.id) : false}
+        reviews={detailProductReviews}
+        currentUserId={currentUser?.uid ?? null}
+        isAdminUser={isAdminUser}
+        isSignedIn={isSignedIn}
         onClose={() => setDetailProduct(null)}
-        onToggleFavorite={() => detailProduct && void toggleFavorite(detailProduct.id)}
+        onToggleFavorite={() => activeDetailProduct && void toggleFavorite(activeDetailProduct.id)}
         onAddToCart={async (qty) => {
-          if (detailProduct) await addAccessoryToCart(detailProduct, qty);
+          if (activeDetailProduct) await addAccessoryToCart(activeDetailProduct, qty);
         }}
-        onRequestWarranty={() => setWarrantyModalProduct(detailProduct)}
+        onRequestWarranty={() => setWarrantyModalProduct(activeDetailProduct)}
+        onSubmitReview={submitProductReview}
+        onRemoveReviewComment={removeProductReviewCommentAdmin}
+        onDeleteReview={deleteProductReview}
+        onPromptSignIn={() =>
+          promptGuestSignIn('سجّل دخولك بحساب Google لتقييم المنتج وإضافة تعليقك.')
+        }
       />
 
       <CreateWarrantyReplacementModal

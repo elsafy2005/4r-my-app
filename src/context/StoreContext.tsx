@@ -19,6 +19,7 @@ import {
   parseProductSpecsText,
   PaymentMethod,
   ProductItem,
+  ProductReview,
   promoCodeToRule,
   PromoCodeV2,
   promoCodeV2ToRule,
@@ -28,6 +29,8 @@ import {
   RewardItem,
   SavedGameAccount,
   StoreAnnouncement,
+  STORE_PICKUP_BRANCHES,
+  StoreBranchId,
   StoreCategory,
   StoreOrder,
   StorePromoCode,
@@ -105,6 +108,7 @@ interface StoreContextValue {
 
   accessories: ProductItem[];
   filteredAccessories: ProductItem[];
+  productReviews: ProductReview[];
   games: GameTopUpTitle[];
   flashOffers: FlashOfferDeal[];
   uiSlots: Record<string, RemoteCatalogItem>;
@@ -187,6 +191,7 @@ interface StoreContextValue {
 
   submitOrder: (params: {
     paymentMethod: PaymentMethod;
+    pickupBranchId?: StoreBranchId | null;
     payerPhone: string;
     transferredAmountRaw: string;
     recipientName: string;
@@ -209,6 +214,14 @@ interface StoreContextValue {
     customerPhone: string;
     issueDescription: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+
+  submitProductReview: (params: {
+    productId: string;
+    rating: number;
+    comment: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  removeProductReviewCommentAdmin: (reviewId: string) => Promise<void>;
+  deleteProductReview: (reviewId: string) => Promise<void>;
 
   unlockDeveloperStudio: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   setupOrChangeDeveloperAuth: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -295,6 +308,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [rawRewards, setRawRewards] = useState<RewardItem[]>([]);
   const rewards = useMemo(() => mergeRewardsCatalog(rawRewards), [rawRewards]);
   const [storeAnnouncements, setStoreAnnouncements] = useState<StoreAnnouncement[]>([]);
+  const [productReviews, setProductReviews] = useState<ProductReview[]>([]);
   const [userNotifications, setUserNotifications] = useState<UserDirectNotification[]>([]);
   const [seenAnnouncementIds, setSeenAnnouncementIds] = useState<Set<string>>(() => loadSeenAnnouncements());
 
@@ -425,6 +439,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const unsubPromosV2 = storeRepository.observePromoCodesV2(setPromoCodesV2);
     const unsubRewards = storeRepository.observeRewards(setRawRewards);
     const unsubAnns = storeRepository.observeStoreAnnouncements(setStoreAnnouncements);
+    const unsubReviews = storeRepository.observeProductReviews(setProductReviews);
     const unsubSync = storeRepository.subscribeSyncDiagnostics(setAdminSyncStatus);
     return () => {
       unsubSettings();
@@ -434,6 +449,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unsubPromosV2();
       unsubRewards();
       unsubAnns();
+      unsubReviews();
       unsubSync();
     };
   }, []);
@@ -548,8 +564,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [adminTickets, tickets, activeTicketForChat, activeTicketIsAdminMode]);
 
-  // Derived merged accessories
+  // Derived merged accessories with live customer review ratings
   const accessories = useMemo<ProductItem[]>(() => {
+    const reviewStats = new Map<string, { sum: number; count: number }>();
+    productReviews.forEach((rev) => {
+      const cur = reviewStats.get(rev.productId) ?? { sum: 0, count: 0 };
+      cur.sum += rev.rating;
+      cur.count += 1;
+      reviewStats.set(rev.productId, cur);
+    });
+
     const remoteMap = new Map<string, RemoteCatalogItem>();
     remoteCatalogItems
       .filter((i) => i.itemKind === 'accessory')
@@ -558,6 +582,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const mergedDefaults: ProductItem[] = [];
     for (const def of DEFAULT_ACCESSORIES) {
       const ov = remoteMap.get(def.id);
+      const stat = reviewStats.get(def.id);
+      const liveRating = stat ? Number((stat.sum / stat.count).toFixed(1)) : def.rating;
+      const reviewCount = stat?.count ?? 0;
+
       if (ov) {
         if (!ov.active) continue;
         const catKey = ov.categoryKey?.trim() || def.categoryKey;
@@ -574,6 +602,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           categoryKey: catKey,
           priceEgp: ov.priceEgp > 0 ? ov.priceEgp : def.priceEgp,
           originalPriceEgp: ov.originalPriceEgp ?? def.originalPriceEgp,
+          rating: liveRating,
+          reviewCount,
           badgeAr: ov.badgeAr ?? def.badgeAr,
           featuredDeal: ov.featuredDeal,
           warrantyMonths: ov.warrantyMonths,
@@ -581,7 +611,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
         remoteMap.delete(def.id);
       } else {
-        mergedDefaults.push(def);
+        mergedDefaults.push({
+          ...def,
+          rating: liveRating,
+          reviewCount
+        });
       }
     }
 
@@ -592,6 +626,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const mappedCat = (Object.values(StoreCategory) as string[]).includes(catKey)
           ? (catKey as StoreCategory)
           : StoreCategory.CHARGERS;
+        const stat = reviewStats.get(r.id);
         return {
           id: r.id,
           titleAr: r.titleAr,
@@ -601,7 +636,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           categoryKey: catKey,
           priceEgp: r.priceEgp,
           originalPriceEgp: r.originalPriceEgp,
-          rating: 4.9,
+          rating: stat ? Number((stat.sum / stat.count).toFixed(1)) : 4.9,
+          reviewCount: stat?.count ?? 0,
           specs:
             r.specsText !== undefined
               ? parseProductSpecsText(r.specsText)
@@ -615,7 +651,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
 
     return [...mergedDefaults, ...extras];
-  }, [remoteCatalogItems]);
+  }, [remoteCatalogItems, productReviews]);
 
   const filteredAccessories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1310,6 +1346,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const submitOrder = useCallback(
     async (params: {
       paymentMethod: PaymentMethod;
+      pickupBranchId?: StoreBranchId | null;
       payerPhone: string;
       transferredAmountRaw: string;
       recipientName: string;
@@ -1323,11 +1360,34 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (cartItems.length === 0) {
         return { ok: false, error: 'السلة فارغة' };
       }
-      const { paymentMethod, payerPhone, transferredAmountRaw, recipientName, phone, address } = params;
+      const {
+        paymentMethod,
+        pickupBranchId,
+        payerPhone,
+        transferredAmountRaw,
+        recipientName,
+        phone,
+        address
+      } = params;
 
       if (paymentMethod === PaymentMethod.CASH && cartHasTopUpItems) {
         return { ok: false, error: 'الدفع عند الاستلام غير متاح لطلبات شحن الألعاب الرقمية.' };
       }
+
+      const isBranchPickup = paymentMethod === PaymentMethod.BRANCH_PICKUP;
+      const selectedBranch = isBranchPickup
+        ? STORE_PICKUP_BRANCHES.find((b) => b.id === pickupBranchId) ?? null
+        : null;
+
+      if (isBranchPickup && !selectedBranch) {
+        return {
+          ok: false,
+          error: 'اختر فرع الاستلام (فرع ميامي الجديدة اسكوت أو فرع الفلكي)'
+        };
+      }
+
+      const effectiveShippingFee = isBranchPickup ? 0 : shippingFee;
+      const effectiveTotal = Math.max(0, cartSubtotal - promoDiscount + effectiveShippingFee);
 
       let cleanPayerPhone: string | null = null;
       let parsedTransferred: number | null = null;
@@ -1345,16 +1405,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           cleanPayerPhone = StoreConfig.normalizeDigits(payerPhone).trim();
         }
         const amt = Number(StoreConfig.normalizeDigits(transferredAmountRaw));
-        if (!Number.isFinite(amt) || amt < cartTotal) {
+        if (!Number.isFinite(amt) || amt < effectiveTotal) {
           return {
             ok: false,
-            error: `المبلغ المحوّل يجب أن يساوي أو يزيد عن إجمالي الطلب (${Math.round(cartTotal)} ج.م)`
+            error: `المبلغ المحوّل يجب أن يساوي أو يزيد عن إجمالي الطلب (${Math.round(effectiveTotal)} ج.م)`
           };
         }
         parsedTransferred = amt;
       }
 
-      if (cartHasPhysicalItems) {
+      if (isBranchPickup) {
+        if (recipientName.trim().length < 2) {
+          return { ok: false, error: 'أدخل اسم المستلم للاستلام من الفرع' };
+        }
+        if (!StoreConfig.isValidEgyptianMobile(phone)) {
+          return { ok: false, error: 'أدخل رقم موبايل مصري صحيح للتواصل (01xxxxxxxxx)' };
+        }
+      } else if (cartHasPhysicalItems) {
         if (recipientName.trim().length < 2) {
           return { ok: false, error: 'أدخل اسم المستلم للتوصيل' };
         }
@@ -1368,21 +1435,34 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       try {
         const fallbackPhone = userProfile?.phone?.trim() || null;
+        const resolvedRecipient =
+          isBranchPickup || cartHasPhysicalItems ? recipientName.trim() : null;
+        const resolvedPhone =
+          isBranchPickup || cartHasPhysicalItems
+            ? StoreConfig.normalizeEgyptianPhone(phone)
+            : fallbackPhone;
+        const resolvedAddress = isBranchPickup
+          ? selectedBranch!.fullLabelAr
+          : cartHasPhysicalItems
+            ? address.trim()
+            : null;
+
         const orderNumber = await storeRepository.submitOrderAndClearCart({
           uid: currentUser.uid,
           cartItems,
           paymentMethod,
           subtotal: cartSubtotal,
           discount: promoDiscount,
-          shippingFee,
-          totalAmount: cartTotal,
+          shippingFee: effectiveShippingFee,
+          totalAmount: effectiveTotal,
           payerPhone: cleanPayerPhone,
           transferredAmount: parsedTransferred,
           customerEmail: currentUser.email,
           userName: userProfile?.name || currentUser.displayName || null,
-          recipientName: cartHasPhysicalItems ? recipientName.trim() : null,
-          phone: cartHasPhysicalItems ? StoreConfig.normalizeEgyptianPhone(phone) : fallbackPhone,
-          shippingAddress: cartHasPhysicalItems ? address.trim() : null,
+          recipientName: resolvedRecipient,
+          phone: resolvedPhone,
+          shippingAddress: resolvedAddress,
+          pickupBranch: selectedBranch?.labelAr ?? null,
           appliedPromoCode: appliedPromoRule?.code ?? null
         });
         setAppliedPromoCode(null);
@@ -1568,6 +1648,67 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [currentUser, promptGuestSignIn, showMessage]
   );
 
+  const submitProductReview = useCallback(
+    async (params: {
+      productId: string;
+      rating: number;
+      comment: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) {
+        promptGuestSignIn('سجّل دخولك أولاً لتقييم المنتج وإضافة تعليقك.');
+        return { ok: false, error: 'يرجى تسجيل الدخول أولاً' };
+      }
+      const cleanRating = Math.round(params.rating);
+      if (!Number.isFinite(cleanRating) || cleanRating < 1 || cleanRating > 5) {
+        return { ok: false, error: 'اختر تقييم من 1 إلى 5 نجوم' };
+      }
+      const cleanComment = params.comment.trim();
+      if (cleanComment.length > 500) {
+        return { ok: false, error: 'الحد الأقصى للتعليق 500 حرف' };
+      }
+      try {
+        await storeRepository.saveProductReview({
+          productId: params.productId,
+          userId: currentUser.uid,
+          userName: userProfile?.name || currentUser.displayName || 'عميل 4R ONLINE',
+          rating: cleanRating,
+          comment: cleanComment
+        });
+        showMessage('تم حفظ تقييمك للمنتج بنجاح');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر حفظ التقييم، حاول مرة أخرى' };
+      }
+    },
+    [currentUser, userProfile?.name, promptGuestSignIn, showMessage]
+  );
+
+  const removeProductReviewCommentAdmin = useCallback(
+    async (reviewId: string) => {
+      if (!isAdminUser) return;
+      try {
+        await storeRepository.clearProductReviewCommentAdmin(reviewId);
+        showMessage('تم مسح الكومنت مع الإبقاء على التقييم');
+      } catch {
+        showMessage('تعذر مسح الكومنت');
+      }
+    },
+    [isAdminUser, showMessage]
+  );
+
+  const deleteProductReview = useCallback(
+    async (reviewId: string) => {
+      if (!currentUser) return;
+      try {
+        await storeRepository.deleteProductReview(reviewId);
+        showMessage('تم حذف التقييم بنجاح');
+      } catch {
+        showMessage('تعذر حذف التقييم');
+      }
+    },
+    [currentUser, showMessage]
+  );
+
   const openDeveloperStudio = useCallback(
     (tab?: DeveloperTab) => {
       if (!isAdminUser) return;
@@ -1676,6 +1817,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       markUserNotificationRead,
       accessories,
       filteredAccessories,
+      productReviews,
       games,
       flashOffers,
       uiSlots,
@@ -1737,6 +1879,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       sendChatMessage,
       updateTicketStatus,
       submitWarrantyRequest,
+      submitProductReview,
+      removeProductReviewCommentAdmin,
+      deleteProductReview,
       unlockDeveloperStudio,
       setupOrChangeDeveloperAuth,
       lockDeveloperStudio
@@ -1776,6 +1921,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       markUserNotificationRead,
       accessories,
       filteredAccessories,
+      productReviews,
       games,
       flashOffers,
       uiSlots,
@@ -1837,6 +1983,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       sendChatMessage,
       updateTicketStatus,
       submitWarrantyRequest,
+      submitProductReview,
+      removeProductReviewCommentAdmin,
+      deleteProductReview,
       unlockDeveloperStudio,
       setupOrChangeDeveloperAuth,
       lockDeveloperStudio

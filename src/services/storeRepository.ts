@@ -39,6 +39,7 @@ import {
   LiveStoreSettings,
   OrderStatus,
   PaymentMethod,
+  ProductReview,
   PromoCodeV2,
   RedemptionRequest,
   RedemptionStatus,
@@ -379,6 +380,25 @@ export const storeRepository = {
       u1();
       u2();
     };
+  },
+
+  observeProductReviews(onData: (reviews: ProductReview[]) => void): Unsubscribe {
+    const path = 'product_reviews';
+    return onSnapshot(
+      collection(db, path),
+      (snap) => {
+        clearListenerError(path);
+        const list = snap.docs
+          .map((docSnap) => mapProductReviewDoc(docSnap.id, docSnap.data()))
+          .sort(
+            (a, b) =>
+              toTimestampMillis(b.updatedAt ?? b.createdAt) -
+              toTimestampMillis(a.updatedAt ?? a.createdAt)
+          );
+        onData(list);
+      },
+      (err) => reportListenerError(err, OperationType.LIST, path)
+    );
   },
 
   // --- User-Scoped Listeners ---
@@ -1054,6 +1074,7 @@ export const storeRepository = {
     recipientName?: string | null;
     phone?: string | null;
     shippingAddress?: string | null;
+    pickupBranch?: string | null;
     appliedPromoCode?: string | null;
   }): Promise<string> {
     const {
@@ -1071,6 +1092,7 @@ export const storeRepository = {
       recipientName,
       phone,
       shippingAddress,
+      pickupBranch,
       appliedPromoCode
     } = params;
 
@@ -1089,8 +1111,9 @@ export const storeRepository = {
       .map((c) => (c.serverZone ? `${c.title}: ${c.playerId} (${c.serverZone})` : `${c.title}: ${c.playerId}`))
       .join(' | ');
 
-    const isCash = paymentMethod === PaymentMethod.CASH;
-    const initialStatus = isCash ? OrderStatus.PENDING : OrderStatus.AWAITING_PAYMENT_REVIEW;
+    const isInPersonPay =
+      paymentMethod === PaymentMethod.CASH || paymentMethod === PaymentMethod.BRANCH_PICKUP;
+    const initialStatus = isInPersonPay ? OrderStatus.PENDING : OrderStatus.AWAITING_PAYMENT_REVIEW;
     const safeSummary = (itemsSummary || 'طلب من متجر 4R ONLINE').slice(0, 500);
     const safeEmail = nonEmptyOrUndefined(customerEmail, 120) || 'user@4ronline.app';
 
@@ -1120,8 +1143,8 @@ export const storeRepository = {
     };
 
     const optPayer = nonEmptyOrUndefined(payerPhone, 40);
-    if (!isCash && optPayer) orderPayload.payerPhone = optPayer;
-    if (!isCash && typeof transferredAmount === 'number') {
+    if (!isInPersonPay && optPayer) orderPayload.payerPhone = optPayer;
+    if (!isInPersonPay && typeof transferredAmount === 'number') {
       orderPayload.transferredAmount = transferredAmount;
     }
     const optUserName = nonEmptyOrUndefined(userName, 80);
@@ -1135,6 +1158,8 @@ export const storeRepository = {
     }
     const optAddr = nonEmptyOrUndefined(shippingAddress, 250);
     if (optAddr) orderPayload.shippingAddress = optAddr;
+    const optBranch = nonEmptyOrUndefined(pickupBranch, 100);
+    if (optBranch) orderPayload.pickupBranch = optBranch;
     const optTopUp = nonEmptyOrUndefined(topUpDetailsRaw, 200);
     if (optTopUp) orderPayload.topUpDetails = optTopUp;
     const optPromo = nonEmptyOrUndefined(appliedPromoCode, 24);
@@ -2393,8 +2418,84 @@ export const storeRepository = {
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
+  },
+
+  async saveProductReview(params: {
+    productId: string;
+    userId: string;
+    userName: string;
+    rating: number;
+    comment: string;
+  }): Promise<void> {
+    const cleanProd = params.productId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'product';
+    const cleanUid = params.userId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'user';
+    const reviewId = `${cleanProd}__${cleanUid}`;
+    const path = `product_reviews/${reviewId}`;
+    const ref = doc(db, 'product_reviews', reviewId);
+    const safeRating = Math.min(5, Math.max(1, Math.round(params.rating)));
+    const safeName = (params.userName.trim() || 'عميل 4R ONLINE').slice(0, 80);
+    const safeComment = params.comment.trim().slice(0, 500);
+
+    try {
+      const existingSnap = await getDoc(ref);
+      if (existingSnap.exists()) {
+        await updateDoc(ref, {
+          userName: safeName,
+          rating: safeRating,
+          comment: safeComment,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await setDoc(ref, {
+          userId: params.userId,
+          productId: cleanProd,
+          userName: safeName,
+          rating: safeRating,
+          comment: safeComment,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  },
+
+  async clearProductReviewCommentAdmin(reviewId: string): Promise<void> {
+    const path = `product_reviews/${reviewId}`;
+    try {
+      await updateDoc(doc(db, 'product_reviews', reviewId), {
+        comment: '',
+        updatedAt: serverTimestamp()
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  },
+
+  async deleteProductReview(reviewId: string): Promise<void> {
+    const path = `product_reviews/${reviewId}`;
+    try {
+      await deleteDoc(doc(db, 'product_reviews', reviewId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
   }
 };
+
+function mapProductReviewDoc(id: string, d: Record<string, unknown>): ProductReview {
+  const rawRating = Number(d.rating ?? 5);
+  return {
+    id,
+    productId: String(d.productId ?? ''),
+    userId: String(d.userId ?? ''),
+    userName: String(d.userName ?? 'عميل 4R ONLINE'),
+    rating: Number.isFinite(rawRating) ? Math.min(5, Math.max(1, Math.round(rawRating))) : 5,
+    comment: typeof d.comment === 'string' ? d.comment : '',
+    createdAt: asTimestampOrNull(d.createdAt),
+    updatedAt: asTimestampOrNull(d.updatedAt ?? d.createdAt)
+  };
+}
 
 function mapAnnouncementDoc(id: string, d: Record<string, unknown>): StoreAnnouncement {
   return {
@@ -2515,6 +2616,7 @@ function mapOrderDoc(
     phone,
     userPhone: phone,
     shippingAddress: d.shippingAddress ? String(d.shippingAddress) : null,
+    pickupBranch: d.pickupBranch ? String(d.pickupBranch) : null,
     topUpDetails: d.topUpDetails ? String(d.topUpDetails) : null,
     userName: d.userName ? String(d.userName) : null,
     appliedPromoCode: d.appliedPromoCode ? String(d.appliedPromoCode) : null,

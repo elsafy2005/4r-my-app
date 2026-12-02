@@ -5,6 +5,7 @@ import {
   Coins,
   Copy,
   Edit3,
+  Eraser,
   Eye,
   EyeOff,
   Gamepad2,
@@ -20,6 +21,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Star,
   Tag,
   Trash2,
   Users,
@@ -41,7 +43,9 @@ import {
   OrderStatus,
   orderStatusFromKey,
   parseProductSpecsText,
+  PaymentMethod,
   paymentMethodDisplayLabel,
+  ProductReview,
   RedemptionRequest,
   RedemptionStatus,
   redemptionStatusFromKey,
@@ -134,8 +138,11 @@ export const DeveloperStudioScreen: React.FC = () => {
     promoCodesV2,
     rewards,
     storeAnnouncements,
+    productReviews,
     uiSlots,
     openTicketChat,
+    removeProductReviewCommentAdmin,
+    deleteProductReview,
     showMessage
   } = useStore();
 
@@ -394,6 +401,7 @@ export const DeveloperStudioScreen: React.FC = () => {
             {activeDevTab === 'catalog' && (
               <DeveloperCatalogTab
                 remoteCatalogItems={remoteCatalogItems}
+                productReviews={productReviews}
                 storeSettings={storeSettings}
                 onNotifyError={showMessage}
                 onSaveCatalogItem={async (id, item) => {
@@ -404,6 +412,8 @@ export const DeveloperStudioScreen: React.FC = () => {
                   await storeRepository.deleteCatalogItem(id);
                   showMessage('تم حذف التعديل / العنصر');
                 }}
+                onRemoveReviewComment={removeProductReviewCommentAdmin}
+                onDeleteReview={deleteProductReview}
               />
             )}
 
@@ -1052,11 +1062,17 @@ const DeveloperOrdersTab: React.FC<{
                   </div>
                 )}
 
-                {order.shippingAddress && (
+                {(order.shippingAddress || order.pickupBranch) && (
                   <div className="rounded-xl bg-[var(--bg-surface)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
                     <span>
-                      التوصيل: <strong className="text-[var(--text-main)]">{order.recipientName}</strong>{' '}
-                      ({order.phone}) — {order.shippingAddress}
+                      {order.paymentMethod === PaymentMethod.BRANCH_PICKUP
+                        ? 'الاستلام من الفرع:'
+                        : 'التوصيل:'}{' '}
+                      <strong className="text-[var(--text-main)]">
+                        {order.recipientName || order.userName || 'العميل'}
+                      </strong>{' '}
+                      {order.phone ? `(${order.phone}) ` : ''}—{' '}
+                      {order.pickupBranch || order.shippingAddress}
                     </span>
                     {order.phone && (
                       <button
@@ -2082,18 +2098,24 @@ interface DevGameRow {
 
 const DeveloperCatalogTab: React.FC<{
   remoteCatalogItems: RemoteCatalogItem[];
+  productReviews: ProductReview[];
   storeSettings: ReturnType<typeof useStore>['storeSettings'];
   onSaveCatalogItem: (id: string, item: RemoteCatalogItem) => Promise<void>;
   onDeleteCatalogItem: (id: string) => Promise<void>;
+  onRemoveReviewComment: (reviewId: string) => Promise<void>;
+  onDeleteReview: (reviewId: string) => Promise<void>;
   onNotifyError: (msg: string) => void;
 }> = ({
   remoteCatalogItems,
+  productReviews,
   storeSettings,
   onSaveCatalogItem,
   onDeleteCatalogItem,
+  onRemoveReviewComment,
+  onDeleteReview,
   onNotifyError
 }) => {
-  const [subTab, setSubTab] = useState<'accessories' | 'packages' | 'games'>('accessories');
+  const [subTab, setSubTab] = useState<'accessories' | 'packages' | 'games' | 'reviews'>('accessories');
   const [search, setSearch] = useState('');
   const [accCategoryFilter, setAccCategoryFilter] = useState<string>(StoreCategory.ALL);
   const [pkgGameFilter, setPkgGameFilter] = useState<string>('all');
@@ -2397,6 +2419,25 @@ const DeveloperCatalogTab: React.FC<{
     );
   }, [allDevGames, search]);
 
+  const productTitleById = useMemo(() => {
+    const m = new Map<string, string>();
+    allDevAccessories.forEach((a) => m.set(a.id, a.titleAr));
+    return m;
+  }, [allDevAccessories]);
+
+  const filteredReviews = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return productReviews;
+    return productReviews.filter((r) => {
+      const pTitle = (productTitleById.get(r.productId) ?? r.productId).toLowerCase();
+      return (
+        pTitle.includes(q) ||
+        r.userName.toLowerCase().includes(q) ||
+        r.comment.toLowerCase().includes(q)
+      );
+    });
+  }, [productReviews, productTitleById, search]);
+
   const gamesForModal = useMemo(
     () =>
       allDevGames.map((g) => ({
@@ -2482,12 +2523,13 @@ const DeveloperCatalogTab: React.FC<{
           {[
             { id: 'accessories', label: `الإكسسوارات (${allDevAccessories.length})` },
             { id: 'packages', label: `باقات الألعاب (${totalPackagesCount})` },
-            { id: 'games', label: `الألعاب (${allDevGames.length})` }
+            { id: 'games', label: `الألعاب (${allDevGames.length})` },
+            { id: 'reviews', label: `التقييمات والكومنتات (${productReviews.length})` }
           ].map((t) => (
             <button
               key={t.id}
               type="button"
-              onClick={() => setSubTab(t.id as 'accessories' | 'packages' | 'games')}
+              onClick={() => setSubTab(t.id as 'accessories' | 'packages' | 'games' | 'reviews')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                 subTab === t.id
                   ? 'bg-[var(--primary)] text-slate-950 border-transparent'
@@ -2499,56 +2541,58 @@ const DeveloperCatalogTab: React.FC<{
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (subTab === 'games') {
-              setGameDraft({
-                id: null,
-                nameAr: '',
-                nameEn: '',
-                currencyNameAr: '',
-                deliveryTimeAr: 'شحن فوري عبر ID',
-                idPlaceholderAr: 'أدخل معرّف اللاعب (Player ID)',
-                zonePlaceholderAr: 'معرف السيرفر (Zone ID)',
-                requiresServerZone: false,
-                imageData: '',
-                active: true
-              });
-            } else {
-              setItemDraft({
-                id: null,
-                itemKind: subTab === 'accessories' ? 'accessory' : 'topup_package',
-                titleAr: '',
-                subtitleAr: '',
-                descriptionAr: '',
-                specsText: '',
-                categoryKey:
-                  accCategoryFilter !== StoreCategory.ALL
-                    ? accCategoryFilter
-                    : StoreCategory.CHARGERS,
-                gameId:
-                  pkgGameFilter !== 'all' ? pkgGameFilter : (allDevGames[0]?.id ?? 'pubg'),
-                amountText: '',
-                priceText: '',
-                originalPriceText: '',
-                badgeAr: '',
-                imageData: '',
-                featuredDeal: false,
-                warrantyMonths: 0,
-                active: true
-              });
-            }
-          }}
-          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          {subTab === 'accessories'
-            ? 'إضافة منتج'
-            : subTab === 'packages'
-              ? 'إضافة باقة شحن'
-              : 'إضافة لعبة'}
-        </button>
+        {subTab !== 'reviews' && (
+          <button
+            type="button"
+            onClick={() => {
+              if (subTab === 'games') {
+                setGameDraft({
+                  id: null,
+                  nameAr: '',
+                  nameEn: '',
+                  currencyNameAr: '',
+                  deliveryTimeAr: 'شحن فوري عبر ID',
+                  idPlaceholderAr: 'أدخل معرّف اللاعب (Player ID)',
+                  zonePlaceholderAr: 'معرف السيرفر (Zone ID)',
+                  requiresServerZone: false,
+                  imageData: '',
+                  active: true
+                });
+              } else {
+                setItemDraft({
+                  id: null,
+                  itemKind: subTab === 'accessories' ? 'accessory' : 'topup_package',
+                  titleAr: '',
+                  subtitleAr: '',
+                  descriptionAr: '',
+                  specsText: '',
+                  categoryKey:
+                    accCategoryFilter !== StoreCategory.ALL
+                      ? accCategoryFilter
+                      : StoreCategory.CHARGERS,
+                  gameId:
+                    pkgGameFilter !== 'all' ? pkgGameFilter : (allDevGames[0]?.id ?? 'pubg'),
+                  amountText: '',
+                  priceText: '',
+                  originalPriceText: '',
+                  badgeAr: '',
+                  imageData: '',
+                  featuredDeal: false,
+                  warrantyMonths: 0,
+                  active: true
+                });
+              }
+            }}
+            className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            {subTab === 'accessories'
+              ? 'إضافة منتج'
+              : subTab === 'packages'
+                ? 'إضافة باقة شحن'
+                : 'إضافة لعبة'}
+          </button>
+        )}
       </div>
 
       {/* Search & Sub-Filters */}
@@ -2564,7 +2608,9 @@ const DeveloperCatalogTab: React.FC<{
                 ? 'ابحث عن منتج إكسسوار...'
                 : subTab === 'packages'
                   ? 'ابحث عن باقة أو لعبة...'
-                  : 'ابحث عن لعبة...'
+                  : subTab === 'reviews'
+                    ? 'ابحث باسم المنتج أو العميل أو الكومنت...'
+                    : 'ابحث عن لعبة...'
             }
             className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] pr-10 pl-3 py-2 text-xs"
           />
@@ -3023,6 +3069,118 @@ const DeveloperCatalogTab: React.FC<{
               </div>
             );
           })}
+        </div>
+      )}
+
+      {subTab === 'reviews' && (
+        <div className="space-y-2.5">
+          {filteredReviews.length === 0 ? (
+            <div className="rounded-2xl bg-[var(--bg-card)] p-10 text-center text-sm text-[var(--text-muted)]">
+              لا توجد تقييمات أو تعليقات مطابقة للبحث حالياً.
+            </div>
+          ) : (
+            filteredReviews.map((rev) => {
+              const pTitle = productTitleById.get(rev.productId) ?? rev.productId;
+              const revDate = toTimestampDate(rev.updatedAt ?? rev.createdAt);
+              const hasComment = rev.comment.trim().length > 0;
+              return (
+                <div
+                  key={rev.id}
+                  className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] p-3.5 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-black text-[var(--primary)] truncate">{pTitle}</p>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                        <span className="font-bold text-[var(--text-main)]">{rev.userName}</span>
+                        {revDate && (
+                          <span>
+                            •{' '}
+                            {revDate.toLocaleDateString('ar-EG', {
+                              year: 'numeric',
+                              month: 'short',
+                              day: 'numeric'
+                            })}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0" dir="ltr">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star
+                          key={s}
+                          className={`w-3.5 h-3.5 ${
+                            s <= rev.rating
+                              ? 'fill-amber-400 text-amber-400'
+                              : 'text-[var(--text-muted)] opacity-35'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {hasComment ? (
+                    <p className="text-xs leading-relaxed rounded-xl bg-[var(--bg-surface)] px-3 py-2">
+                      {rev.comment}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      تقييم بالنجوم فقط (بدون كومنت)
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {hasComment && (
+                      <button
+                        type="button"
+                        disabled={busyId !== null}
+                        onClick={() =>
+                          void runCatalogInline(rev.id, () => onRemoveReviewComment(rev.id))
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-400 text-xs font-bold hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Eraser className="w-3.5 h-3.5" />
+                        مسح الكومنت فقط
+                      </button>
+                    )}
+
+                    {pendingDeleteId === rev.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyId !== null}
+                          onClick={() => {
+                            setPendingDeleteId(null);
+                            void runCatalogInline(rev.id, () => onDeleteReview(rev.id));
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-rose-500 text-white text-xs font-extrabold cursor-pointer"
+                        >
+                          تأكيد حذف التقييم
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                          className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] text-xs font-bold cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId !== null}
+                        onClick={() => setPendingDeleteId(rev.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-bold hover:bg-rose-500/25 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        حذف التقييم بالكامل
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       )}
 

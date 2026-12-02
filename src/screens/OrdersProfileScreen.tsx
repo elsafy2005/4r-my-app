@@ -14,6 +14,7 @@ import {
   Heart,
   LogIn,
   LogOut,
+  MapPin,
   MessageSquare,
   Package,
   Plus,
@@ -34,6 +35,7 @@ import {
   normalizeAndroidAppUrl,
   OrderStatus,
   orderStatusFromKey,
+  PaymentMethod,
   paymentMethodDisplayLabel,
   StoreOrder
 } from '../types/store';
@@ -681,6 +683,14 @@ export const OrdersProfileScreen: React.FC = () => {
 
                   <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
                     <span>الدفع: {paymentMethodDisplayLabel(order.paymentMethod)}</span>
+                    {(order.pickupBranch ||
+                      (order.paymentMethod === PaymentMethod.BRANCH_PICKUP &&
+                        order.shippingAddress)) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">
+                        <MapPin className="w-3 h-3" />
+                        {order.pickupBranch ?? order.shippingAddress}
+                      </span>
+                    )}
                     {order.paymentVerified && (
                       <span className="inline-flex items-center gap-1 text-emerald-400 font-bold">
                         <CheckCircle2 className="w-3.5 h-3.5" />

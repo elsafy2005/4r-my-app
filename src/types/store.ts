@@ -131,8 +131,30 @@ export function orderStatusFromKey(raw: string): OrderStatus {
 export enum PaymentMethod {
   VODAFONE_CASH = 'vodafone_cash',
   INSTAPAY = 'instapay',
-  CASH = 'cash'
+  CASH = 'cash',
+  BRANCH_PICKUP = 'branch_pickup'
 }
+
+export type StoreBranchId = 'miami_scott' | 'el_falaky';
+
+export interface StoreBranchOption {
+  id: StoreBranchId;
+  labelAr: string;
+  fullLabelAr: string;
+}
+
+export const STORE_PICKUP_BRANCHES: StoreBranchOption[] = [
+  {
+    id: 'miami_scott',
+    labelAr: 'فرع ميامي الجديدة اسكوت',
+    fullLabelAr: 'الاستلام من فرع ميامي الجديدة اسكوت'
+  },
+  {
+    id: 'el_falaky',
+    labelAr: 'فرع الفلكي',
+    fullLabelAr: 'الاستلام من فرع الفلكي'
+  }
+];
 
 export const PAYMENT_METHOD_META: Record<
   PaymentMethod,
@@ -154,6 +176,12 @@ export const PAYMENT_METHOD_META: Record<
     key: PaymentMethod.CASH,
     labelAr: 'الدفع عند الاستلام',
     subtitleAr: 'متاح لطلبات إكسسوارات الموبايل فقط',
+    targetNumber: null
+  },
+  [PaymentMethod.BRANCH_PICKUP]: {
+    key: PaymentMethod.BRANCH_PICKUP,
+    labelAr: 'الاستلام من الفرع',
+    subtitleAr: 'ميامي الجديدة اسكوت أو الفلكي (بدون شحن)',
     targetNumber: null
   }
 };
@@ -245,6 +273,7 @@ export interface ProductItem {
   priceEgp: number;
   originalPriceEgp?: number | null;
   rating: number;
+  reviewCount?: number;
   specs: string[];
   accentColor: string;
   badgeAr?: string | null;
@@ -317,6 +346,7 @@ export interface StoreOrder {
   recipientName?: string | null;
   phone?: string | null;
   shippingAddress?: string | null;
+  pickupBranch?: string | null;
   topUpDetails?: string | null;
   userName?: string | null;
   userEmail?: string | null;
@@ -837,6 +867,17 @@ export function generateRedeemedPromoCode(discountPercent: number): string {
   }
   const pct = Math.min(50, Math.max(5, Math.round(discountPercent)));
   return `4R${pct}${randPart}`;
+}
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  userId: string;
+  userName: string;
+  rating: number;
+  comment: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
 }
 
 export function buildInviteShareMessage(referralCode: string, appDownloadUrl: string): string {

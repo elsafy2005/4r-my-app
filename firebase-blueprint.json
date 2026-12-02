@@ -84,8 +84,12 @@
         },
         "paymentMethod": {
           "type": "string",
-          "enum": ["vodafone_cash", "instapay", "cash"],
+          "enum": ["vodafone_cash", "instapay", "cash", "branch_pickup"],
           "description": "Selected payment method."
+        },
+        "pickupBranch": {
+          "type": "string",
+          "description": "Optional store pickup branch name when paymentMethod is branch_pickup."
         },
         "itemsSummary": {
           "type": "string",
@@ -617,7 +621,8 @@
         "shippingAddress": { "type": "string" },
         "topUpDetails": { "type": "string" },
         "orderType": { "type": "string" },
-        "paymentMethod": { "type": "string", "enum": ["vodafone_cash", "instapay", "cash"] },
+        "paymentMethod": { "type": "string", "enum": ["vodafone_cash", "instapay", "cash", "branch_pickup"] },
+        "pickupBranch": { "type": "string" },
         "paymentVerified": { "type": "boolean" },
         "payerPhone": { "type": "string" },
         "transferredAmount": { "type": "number" },
@@ -683,6 +688,21 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "message", "type", "isRead", "timestamp", "createdAt"]
+    },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "Customer star rating and review comment for store products.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "userName": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "userName", "rating", "comment", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -765,6 +785,10 @@
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/UserNotification" },
       "description": "Private user-targeted notifications sent by admin to web and Android."
+    },
+    "/product_reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ProductReview" },
+      "description": "Public customer product star ratings and review comments moderated by admin."
     }
   }
 }

@@ -6,11 +6,13 @@ import {
   CheckCircle2,
   Copy,
   Gamepad2,
+  MapPin,
   Minus,
   Plus,
   ShoppingBag,
   ShoppingCart,
   Smartphone,
+  Store,
   Tag,
   Trash2,
   Truck,
@@ -24,6 +26,8 @@ import {
   CartItemType,
   PAYMENT_METHOD_META,
   PaymentMethod,
+  STORE_PICKUP_BRANCHES,
+  StoreBranchId,
   targetNumberForMethod
 } from '../types/store';
 
@@ -315,6 +319,9 @@ export const CartCheckoutScreen: React.FC = () => {
 
       <CheckoutModal
         open={checkoutOpen}
+        cartSubtotal={cartSubtotal}
+        promoDiscount={promoDiscount}
+        shippingFee={shippingFee}
         cartTotal={cartTotal}
         hasPhysicalItems={cartHasPhysicalItems}
         hasTopUpItems={cartHasTopUpItems}
@@ -341,6 +348,9 @@ export const CartCheckoutScreen: React.FC = () => {
 
 interface CheckoutModalProps {
   open: boolean;
+  cartSubtotal: number;
+  promoDiscount: number;
+  shippingFee: number;
   cartTotal: number;
   hasPhysicalItems: boolean;
   hasTopUpItems: boolean;
@@ -351,6 +361,7 @@ interface CheckoutModalProps {
   onCopy: (text: string) => void;
   onSubmit: (payload: {
     paymentMethod: PaymentMethod;
+    pickupBranchId?: StoreBranchId | null;
     payerPhone: string;
     transferredAmountRaw: string;
     recipientName: string;
@@ -361,6 +372,9 @@ interface CheckoutModalProps {
 
 const CheckoutModal: React.FC<CheckoutModalProps> = ({
   open,
+  cartSubtotal,
+  promoDiscount,
+  shippingFee,
   cartTotal,
   hasPhysicalItems,
   hasTopUpItems,
@@ -372,6 +386,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onSubmit
 }) => {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PaymentMethod.VODAFONE_CASH);
+  const [pickupBranchId, setPickupBranchId] = useState<StoreBranchId | null>(null);
   const [payerPhone, setPayerPhone] = useState('');
   const [transferredAmountRaw, setTransferredAmountRaw] = useState(String(Math.round(cartTotal)));
   const [recipientName, setRecipientName] = useState(defaultRecipientName);
@@ -380,9 +395,13 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const isBranchPickup = paymentMethod === PaymentMethod.BRANCH_PICKUP;
+  const effectiveShippingFee = isBranchPickup ? 0 : shippingFee;
+  const effectiveTotal = Math.max(0, cartSubtotal - promoDiscount + effectiveShippingFee);
+
   useEffect(() => {
     if (open) {
-      setTransferredAmountRaw(String(Math.round(cartTotal)));
+      setTransferredAmountRaw(String(Math.round(effectiveTotal)));
       setRecipientName((prev) => prev || defaultRecipientName);
       setPhone((prev) => prev || defaultPhone);
       setErrorMsg(null);
@@ -390,7 +409,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
         setPaymentMethod(PaymentMethod.VODAFONE_CASH);
       }
     }
-  }, [open, cartTotal, hasTopUpItems, paymentMethod, defaultRecipientName, defaultPhone]);
+  }, [open, effectiveTotal, hasTopUpItems, paymentMethod, defaultRecipientName, defaultPhone]);
 
   if (!open) return null;
 
@@ -410,9 +429,16 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-lg font-black">تأكيد الدفع وإرسال الطلب</h2>
-            <p className="text-xs text-[var(--primary)] font-bold">
-              المطلوب سداده: {formatEgp(cartTotal)}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <p className="text-xs text-[var(--primary)] font-bold">
+                المطلوب سداده: {formatEgp(effectiveTotal)}
+              </p>
+              {isBranchPickup && shippingFee > 0 && (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-extrabold">
+                  بدون مصاريف شحن (وفّرت {formatEgp(shippingFee)})
+                </span>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -431,7 +457,8 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
               [
                 PaymentMethod.VODAFONE_CASH,
                 PaymentMethod.INSTAPAY,
-                PaymentMethod.CASH
+                PaymentMethod.CASH,
+                PaymentMethod.BRANCH_PICKUP
               ] as PaymentMethod[]
             ).map((method) => {
               const meta = PAYMENT_METHOD_META[method];
@@ -443,7 +470,9 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   ? Smartphone
                   : method === PaymentMethod.INSTAPAY
                     ? Wallet
-                    : Banknote;
+                    : method === PaymentMethod.BRANCH_PICKUP
+                      ? Store
+                      : Banknote;
 
               return (
                 <button
@@ -489,6 +518,55 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
             })}
           </div>
         </div>
+
+        {/* Branch Pickup Selector */}
+        {isBranchPickup && (
+          <div className="rounded-2xl bg-[var(--bg-card)] border border-emerald-500/35 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-emerald-400">اختر فرع الاستلام:</p>
+              <span className="text-[11px] font-bold text-[var(--text-muted)]">
+                الشحن: مجاني (0 ج.م)
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {STORE_PICKUP_BRANCHES.map((branch) => {
+                const chosen = pickupBranchId === branch.id;
+                return (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    onClick={() => {
+                      setPickupBranchId(branch.id);
+                      setErrorMsg(null);
+                    }}
+                    className={`rounded-xl p-3 border text-right flex items-center justify-between gap-2 transition cursor-pointer ${
+                      chosen
+                        ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-main)] hover:border-emerald-400/50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <MapPin
+                        className={`w-4 h-4 shrink-0 ${
+                          chosen ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                        }`}
+                      />
+                      <span className="text-xs font-extrabold leading-snug">{branch.labelAr}</span>
+                    </div>
+                    {chosen && (
+                      <span className="w-5 h-5 rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shrink-0">
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              يتم تجهيز الطلب واستلامه والدفع مباشرة داخل الفرع المختار.
+            </p>
+          </div>
+        )}
 
         {/* Transfer Instructions */}
         {isTransfer && targetNum && (
@@ -542,10 +620,12 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </div>
         )}
 
-        {/* Delivery Inputs */}
-        {hasPhysicalItems && (
+        {/* Delivery / Contact Inputs */}
+        {(hasPhysicalItems || isBranchPickup) && (
           <div className="space-y-2.5">
-            <p className="text-xs font-extrabold text-[var(--text-muted)]">بيانات التوصيل:</p>
+            <p className="text-xs font-extrabold text-[var(--text-muted)]">
+              {isBranchPickup ? 'بيانات التواصل للاستلام من الفرع:' : 'بيانات التوصيل:'}
+            </p>
             <input
               type="text"
               value={recipientName}
@@ -566,16 +646,18 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
               placeholder="رقم موبايل للتواصل (01xxxxxxxxx)"
               className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
             />
-            <textarea
-              value={address}
-              onChange={(e) => {
-                setAddress(e.target.value);
-                setErrorMsg(null);
-              }}
-              placeholder="العنوان بالتفصيل (المحافظة، المنطقة، الشارع)"
-              rows={2}
-              className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
-            />
+            {hasPhysicalItems && !isBranchPickup && (
+              <textarea
+                value={address}
+                onChange={(e) => {
+                  setAddress(e.target.value);
+                  setErrorMsg(null);
+                }}
+                placeholder="العنوان بالتفصيل (المحافظة، المنطقة، الشارع)"
+                rows={2}
+                className="w-full rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] px-3.5 py-2.5 text-sm"
+              />
+            )}
           </div>
         )}
 
@@ -601,6 +683,7 @@ const CheckoutModal: React.FC<CheckoutModalProps> = ({
               setSubmitting(true);
               const res = await onSubmit({
                 paymentMethod,
+                pickupBranchId: isBranchPickup ? pickupBranchId : null,
                 payerPhone,
                 transferredAmountRaw,
                 recipientName,

@@ -102,7 +102,7 @@ service cloud.firestore {
              data.orderNumber.size() >= 3 &&
              data.orderNumber.size() <= 32 &&
              data.status in ['awaiting_payment_review', 'pending', 'processing', 'completed', 'cancelled'] &&
-             data.paymentMethod in ['vodafone_cash', 'instapay', 'cash'] &&
+             data.paymentMethod in ['vodafone_cash', 'instapay', 'cash', 'branch_pickup'] &&
              data.itemsSummary is string &&
              data.itemsSummary.size() >= 1 &&
              data.itemsSummary.size() <= 500 &&
@@ -129,6 +129,7 @@ service cloud.firestore {
              isOptionalString(data, 'recipientName', 80) &&
              isOptionalString(data, 'phone', 25) &&
              isOptionalString(data, 'shippingAddress', 250) &&
+             isOptionalString(data, 'pickupBranch', 100) &&
              isOptionalString(data, 'topUpDetails', 300) &&
              isOptionalString(data, 'userName', 80) &&
              isOptionalString(data, 'appliedPromoCode', 24) &&
@@ -148,6 +149,12 @@ service cloud.firestore {
 
     function isValidOrderPaymentPayload(data) {
       return (data.paymentMethod == 'cash' && data.status == 'pending' && data.paymentVerified == false) ||
+             (data.paymentMethod == 'branch_pickup' &&
+              data.status == 'pending' &&
+              data.paymentVerified == false &&
+              data.shippingFee == 0 &&
+              'pickupBranch' in data &&
+              data.pickupBranch in ['فرع ميامي الجديدة اسكوت', 'فرع الفلكي']) ||
              (data.paymentMethod in ['vodafone_cash', 'instapay'] &&
               data.status == 'awaiting_payment_review' &&
               data.paymentVerified == false &&
@@ -300,7 +307,7 @@ service cloud.firestore {
                          'discount', 'discountAmount', 'shippingFee', 'totalAmount', 'finalPrice',
                          'hasPhysicalItems', 'paymentVerified', 'payerPhone', 'transferredAmount',
                          'customerEmail', 'userEmail', 'recipientName', 'phone', 'userPhone',
-                         'shippingAddress', 'topUpDetails', 'userName',
+                         'shippingAddress', 'pickupBranch', 'topUpDetails', 'userName',
                          'appliedPromoCode', 'orderType', 'timestamp', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidOrder(incoming(), userId) &&
@@ -725,7 +732,6 @@ service cloud.firestore {
 
     function isValidProductReview(data) {
       return data.userId is string &&
-             data.userId == request.auth.uid &&
              data.userId.size() >= 1 &&
              data.userId.size() <= 128 &&
              data.productId is string &&
@@ -748,9 +754,10 @@ service cloud.firestore {
     match /product_reviews/{reviewId} {
       allow list: if true;
       allow get: if isValidId(reviewId);
-      allow delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow delete: if isValidId(reviewId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
       allow create: if isSignedIn() &&
                        isValidId(reviewId) &&
+                       incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll([
                          'userId', 'productId', 'userName', 'rating',
                          'comment', 'createdAt', 'updatedAt'
@@ -762,7 +769,7 @@ service cloud.firestore {
                        isValidProductReview(incoming());
       allow update: if isSignedIn() &&
                        isValidId(reviewId) &&
-                       existing().userId == request.auth.uid &&
+                       isValidProductReview(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().productId == existing().productId &&
                        incoming().createdAt == existing().createdAt &&
@@ -773,8 +780,16 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'productId', 'userName', 'rating',
                          'comment', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidProductReview(incoming());
+                       ]) && (
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'rating', 'comment', 'userName', 'updatedAt'
+                          ])) ||
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'comment', 'updatedAt'
+                          ]))
+                       );
     }
 
     // --- 4R ONLINE Loyalty, Rewards, Promo Codes, Users & App Config (Unified Web + Android) ---
@@ -1019,7 +1034,7 @@ service cloud.firestore {
              data.finalPrice <= 500000 &&
              data.status in ['pending', 'processing', 'completed', 'cancelled', 'awaiting_payment_review'] &&
              isOptionalAnyString(data, 'orderNumber', 32) &&
-             (!('paymentMethod' in data) || data.paymentMethod == null || data.paymentMethod in ['vodafone_cash', 'instapay', 'cash']) &&
+             (!('paymentMethod' in data) || data.paymentMethod == null || data.paymentMethod in ['vodafone_cash', 'instapay', 'cash', 'branch_pickup']) &&
              isOptionalAnyString(data, 'itemsSummary', 500) &&
              (!('itemsCount' in data) || data.itemsCount == null || (data.itemsCount is int && data.itemsCount >= 1 && data.itemsCount <= 100)) &&
              (!('subtotal' in data) || data.subtotal == null || (data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000)) &&
@@ -1034,6 +1049,7 @@ service cloud.firestore {
              isOptionalAnyString(data, 'recipientName', 80) &&
              isOptionalAnyString(data, 'phone', 25) &&
              isOptionalAnyString(data, 'shippingAddress', 250) &&
+             isOptionalAnyString(data, 'pickupBranch', 100) &&
              isOptionalAnyString(data, 'topUpDetails', 300) &&
              isOptionalTimestamp(data, 'createdAt') &&
              isOptionalTimestamp(data, 'updatedAt') &&
@@ -1059,13 +1075,17 @@ service cloud.firestore {
                          'subtotal', 'discount', 'shippingFee', 'totalAmount',
                          'hasPhysicalItems', 'paymentVerified', 'payerPhone', 'transferredAmount',
                          'customerEmail', 'recipientName', 'phone', 'shippingAddress',
-                         'topUpDetails', 'createdAt', 'updatedAt'
+                         'pickupBranch', 'topUpDetails', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTopLevelOrder(incoming(), request.auth.uid) &&
                        incoming().status in ['pending', 'awaiting_payment_review'] &&
                        (!('paymentVerified' in incoming()) || incoming().paymentVerified == false) &&
                        (!('paymentMethod' in incoming()) ||
                         incoming().paymentMethod == 'cash' ||
+                        (incoming().paymentMethod == 'branch_pickup' &&
+                         'pickupBranch' in incoming() &&
+                         incoming().pickupBranch in ['فرع ميامي الجديدة اسكوت', 'فرع الفلكي'] &&
+                         (!('shippingFee' in incoming()) || incoming().shippingFee == 0)) ||
                         (incoming().paymentMethod in ['vodafone_cash', 'instapay'] &&
                          'payerPhone' in incoming() &&
                          incoming().payerPhone is string &&
